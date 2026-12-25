@@ -2,10 +2,6 @@
 
 Renders the CSP, battle portrait and stock icon for a Brawl or Project+ costume straight from its .pac. It uses poses and lighting from CSProject.
 
-![Five custom skins, each with its CSP, battle portrait and stock icon](docs/examples.png)
-
-Skins: [Builder Mario](https://gamebanana.com/mods/323275), [Mr. L](https://gamebanana.com/mods/292226), [Ice Mario](https://gamebanana.com/mods/247077) and [Sunshine Mario](https://gamebanana.com/mods/290638) by SJS, [Cerise](https://gamebanana.com/mods/721712) by NoUsername.
-
 ## Usage
 
 Drag your .pac files onto `render.exe`. The images get saved next to each .pac, so `FitMario05.pac` gives you:
