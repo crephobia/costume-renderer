@@ -216,6 +216,7 @@ static Lighting light_surface(const Scene *scene, const Surface *s, const float8
     float8 stretch = sqrt8(max8(splat(0), 1 - lean * lean) / max8(splat(1e-4f), 1 - s->facing * s->facing)),
            along = lean - s->facing * stretch;
     Vec3x8 bent = {n.x * stretch + eye.x * along, n.y * stretch + eye.y * along, n.z * stretch + eye.z * along};
+    float8 outline = rim;
     rim *= RIM_BRIGHTNESS;
 
     float8 crease = 1 - CREASE_DEPTH * (1 - sky), spread_out = sqrt8(flattened * flattened * (1 - ROUGH4) + ROUGH4);
@@ -295,12 +296,18 @@ static Lighting light_surface(const Scene *scene, const Surface *s, const float8
         shine = select8(reached, shine * (light->shine / area->count), splat(0));
 
         // shine from behind rolls off instead of clipping to white and sooner on dark surfaces
-        float8 limit = 0.012f + 0.4f * brightest + rim;
+        float8 limit = 0.05f + 0.7f * brightest + rim;
         const float strength[3] = {light->colour.x, light->colour.y, light->colour.z};
         for (int j = 0; j < 3; j++) {
             float8 added = strength[j] * shine;
+            if (from_behind) {
+                added *= 1 + rim;
+                added *= (tint[j] + (1 - tint[j]) * outline) / (1 + added / limit);
+            } else {
+                added *= FRONT_SHINE;
+            }
             result.diffuse[j] += strength[j] * diffuse;
-            result.shine[j] += from_behind ? tint[j] * added / (1 + added / limit) : added * FRONT_SHINE;
+            result.shine[j] += added;
         }
     }
     return result;
