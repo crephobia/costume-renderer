@@ -1,55 +1,73 @@
 # Costume Renderer
 
-Makes the character select, battle portrait and stock pictures for a Super Smash Bros. Brawl or Project+ skin from its `.pac` file. No Blender or game files needed, and a skin takes a fraction of a second.
+Renders the CSP, battle portrait and stock icon for a Brawl or Project+ costume straight from its .pac. It uses the poses and lighting from CSProject, but doesn't need Blender.
 
-## Use
+## Usage
 
-Drag one or more `.pac` files onto `render.exe`. The pictures land next to each skin:
+Drag your .pac files onto `render.exe`. The images get saved next to each .pac, so `FitMario05.pac` gives you:
 
-| File | Picture | Size |
-| --- | --- | --- |
-| `FitMario05_csp.png` | character select | 256x320 |
-| `FitMario05_bp.png` | battle portrait | 192x224 |
-| `FitMario05_stc.png` | stock icon | 64x64 |
+- `FitMario05_csp.png` (256x320)
+- `FitMario05_bp.png` (192x224)
+- `FitMario05_stc.png` (64x64)
 
-They are twice the size the game uses, so halve them before putting them in a build.
+These are double the size the game uses, so scale them down by half before importing them. Running it again overwrites the old images.
 
-From a terminal:
+The `poses` folder has to stay in the same folder as `render.exe`.
 
-```
-render [-o folder] [-f fighter] [-p poses] skin.pac ...
-```
+You can also run it from a command line:
 
-- `-o` puts the pictures in an existing folder instead
-- `-f` names the fighter, for skins it can't be read from
-- `-p` uses another poses folder
+    render FitMario05.pac FitNess02.pac -o output
 
-Pictures that already exist are replaced. Keep the `poses` folder next to the program.
+`-o` is the folder to save to, which has to exist already. If it can't tell which fighter a costume is for, add `-f` and the name of a file in `poses`, like `-f mario`.
 
-## Build
+## Building
 
-Needs GCC, Make and zlib. On Windows, use the MinGW versions from MSYS2.
+You only need to do this if you want to change the code. It has to be a 64-bit Intel or AMD PC.
 
-```
-make
-```
+### Windows
 
-To build the Windows program from Linux:
+1. Install [MSYS2](https://www.msys2.org).
+2. Open "MSYS2 UCRT64" from the start menu. The other MSYS2 shortcuts use different compilers, so make sure it's that one.
+3. Install the compiler, make, zlib and git. Press enter if it asks anything:
 
-```
-make CC=x86_64-w64-mingw32-gcc
-```
+       pacman -S make git mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-zlib
 
-Only x86-64 processors are supported.
+4. Download the code and build it:
 
-## Poses
+       git clone https://github.com/crephobia/costume-renderer
+       cd costume-renderer
+       make
 
-Each fighter has a text file in `poses` with its pose, camera, lights and framing. [docs/poses.md](docs/poses.md) explains the format.
+5. `render.exe` will be in the costume-renderer folder. To open that folder, run `explorer .`
+
+The exe doesn't need MSYS2 to run. To share it, zip it up with the `poses` folder and `CREDITS.md`.
+
+### Linux
+
+On Ubuntu or Debian:
+
+    sudo apt install git build-essential zlib1g-dev
+    git clone https://github.com/crephobia/costume-renderer
+    cd costume-renderer
+    make
+    ./render FitMario05.pac
+
+To build the Windows exe from Linux:
+
+    sudo apt install gcc-mingw-w64-x86-64 libz-mingw-w64-dev
+    make CC=x86_64-w64-mingw32-gcc
+
+### If something goes wrong
+
+- `zlib.h: No such file or directory` means zlib is missing, or on Windows, that you're in the wrong MSYS2 window.
+- `no pose for this fighter` means the `poses` folder isn't next to the program, or there's no pose for that fighter yet.
+
+## Editing poses
+
+The files in `poses` are plain text, so you can change the camera, lights and pose without rebuilding anything. [docs/poses.md](docs/poses.md) lists what each line does.
 
 ## Credits
 
-The poses come from CSProject. See [CREDITS.md](CREDITS.md).
+The poses, cameras and lighting are from CSProject, and the people who made them are listed in [CREDITS.md](CREDITS.md).
 
-## License
-
-The code is under the [MIT license](LICENSE). The files in `poses` are based on CSProject and are not covered by it.
+The code is MIT licensed. That doesn't cover the files in `poses`, since those are CSProject's work.
