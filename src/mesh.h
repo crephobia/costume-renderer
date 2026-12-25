@@ -522,6 +522,8 @@ static void add_model(Mesh *mesh, Costume *c, const Actor *actor, const Model *m
         make_room(pool, mesh, part->point_count + part->triangle_count * 3);
         place_points(mesh, actor, model, &posed, part, sticker, move);
         split_triangles(pool, mesh, part, first_point, first_material + part->material, (m->cull == 1) != mirrored);
-        if (part->triangle_count <= STICKER_TRIANGLES && !m->blend) lift_sticker(mesh, first_point);
+        if (part->triangle_count > STICKER_TRIANGLES || m->blend) continue;
+        lift_sticker(mesh, first_point);
+        m->raised = m->cutout;
     }
 }

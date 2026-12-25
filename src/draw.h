@@ -239,10 +239,11 @@ static void draw_veils(Pool *pool, Scene *scene, const short *materials, Veil *v
 }
 
 // soft fur sheets let light through and hard edged ones only where they are clear
+// raised eyes belong flat on the skin so they shade nothing
 static int casts_shadow(const Mesh *mesh, const Material *m, const int *triangle)
 {
     static const float spots[4][2] = {{0.33f, 0.33f}, {0.1f, 0.1f}, {0.8f, 0.1f}, {0.1f, 0.8f}};
-    if (m->see_through) return 0;
+    if (m->see_through || m->raised) return 0;
     if (!m->cutout) return 1;
     float covered = 0;
     for (int i = 0; i < 4; i++) covered += get_coverage(m, mesh, triangle, spots[i][0], spots[i][1]);

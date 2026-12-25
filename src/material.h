@@ -29,7 +29,7 @@ typedef struct {
     int uses_light;     // the stages mix in light
     int shaded;         // lights change it and otherwise it glows
     int reflects, halo; // halo when the reflection turns white at its edge
-    int cutout, see_through, dyed, painted;
+    int cutout, see_through, raised, dyed, painted;
     int highlight_only[2], swizzle[16];
     float registers[16], constants[16];
     float full_light, base_colour[3], tint[3];
