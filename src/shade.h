@@ -380,10 +380,7 @@ static void shade(const Scene *scene, const Material *m, int count, const int *x
     if (m->painted) {
         for (int k = 0; k < count; k++) {
             float *out = scene->out + (y[k] * scene->width + x[k]) * 4;
-            for (int j = 0; j < 3; j++) {
-                float v = fmaxf(0, m->base_colour[j]);
-                out[j] = srgb[(int)(fminf(1, v > 0 ? v * 2 * powf(v, -0.1f) : 0) * 4096)];
-            }
+            for (int j = 0; j < 3; j++) out[j] = show_paint(m->base_colour[j]);
             out[3] = 1;
         }
         return;

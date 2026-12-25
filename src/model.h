@@ -156,7 +156,9 @@ enum { SEEN_SIZE = 1 << 14 };
 static void read_part(Pool *pool, Bytes b, int at, Part *part, const Arrays *arrays)
 {
     int only_node = read_s32(b, at + 8), layout = read_s32(b, at + 12), uv_layout = read_s32(b, at + 16);
-    int p = at + 0x24 + read_s32(b, at + 0x2c), end = min_int(b.size, p + read_s32(b, at + 0x28));
+    int p = (int)(at + 0x24u + read_s32(b, at + 0x2c)),
+        end = min_int(b.size, (int)((unsigned)p + read_s32(b, at + 0x28)));
+    if (p < 0) return;
     int positions = read_s16(b, at + 0x48), normals = read_s16(b, at + 0x4a), colours = read_s16(b, at + 0x4c);
     int uv_sets = 0, slots[16] = {0}, ids[4096];
     Seen *seen = NEW(pool, Seen, SEEN_SIZE);
@@ -256,6 +258,26 @@ static void read_bones(Pool *pool, Bytes b, int group, Model *m)
     }
 }
 
+// exporters sometimes leave a unit change on the first bone and the game sets that bone itself
+static void drop_root_scale(Model *m)
+{
+    if (!m->bone_count) return;
+    const float *root = m->bones[0].bind;
+    float size = sqrtf(root[0] * root[0] + root[4] * root[4] + root[8] * root[8]);
+    if (!(size > 1e-3f) || fabsf(size - 1) < 0.01f) return;
+    for (int i = 0; i < m->bone_count; i++) {
+        for (int k = 0; k < 12; k++) m->bones[i].bind[k] /= size;
+    }
+    for (int i = 0; i < m->part_count; i++) {
+        Part *part = &m->parts[i];
+        for (int k = 0; k < part->point_count; k++) {
+            Point *point = &part->points[k];
+            int is_blended = point->node < 0 || point->node >= m->node_count || m->node_bone[point->node] < 0;
+            if (is_blended) point->position = scale(point->position, 1 / size);
+        }
+    }
+}
+
 // the lists that say which parts are drawn with which material and how bones mix
 static void read_draw_lists(Pool *pool, Bytes b, int lists, int objects, Model *m, const Arrays *arrays)
 {
@@ -335,5 +357,6 @@ static Model read_model(Pool *pool, Bytes b, int at)
     arrays.uvs = read_arrays(pool, b, sections[UVS], 2, &arrays.uv_count);
     arrays.colours = read_colours(pool, b, sections[COLOURS], &arrays.colour_count);
     read_draw_lists(pool, b, sections[LISTS], objects, &m, &arrays);
+    drop_root_scale(&m);
     return m;
 }

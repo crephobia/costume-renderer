@@ -53,6 +53,8 @@ typedef struct {
 // parts are hidden by bone number or name
 static int is_hidden(const Actor *actor, const Bone *bone)
 {
+    // stand ins that only cast the games shadow
+    if (!strncmp(bone->name, "Shd", 3)) return 1;
     for (int i = 0; i < actor->hide_count; i++) {
         const char *hide = actor->hide[i];
         int is_number = *hide >= '0' && *hide <= '9';
@@ -196,16 +198,38 @@ static void aim_eyes(const Actor *actor, Material *materials, int count)
     }
 }
 
-static void use_costume_colour(const Costume *c, const char *material, int number, float *colour)
+// some skins keep a colour for every costume in an animation and the first of these is the main one
+enum { FIRST_REGISTER = 4, REGISTERS = 3 };
+
+static int find_costume_colour(const Costume *c, const char *material, int which, int number, uint8_t *colour)
 {
     for (int i = 0; i < c->track_count; i++) {
         Bytes b = c->tracks[i].file;
         int at = c->tracks[i].at, group = at + read_s32(b, at + 16), last = read_u16(b, at + 0x1c), entry;
         for (int k = 0; k < group_count(b, group); k++) {
-            if (strcmp(group_entry(b, group, k, &entry), material) || read_s32(b, entry + 4) != 0x100) continue;
-            int from = entry + 12 + read_s32(b, entry + 12) + 4 * (number > last ? 0 : number);
-            for (int j = 0; j < 3; j++) colour[j] = linear[read_u8(b, from + j)];
-            return;
+            if (strcmp(group_entry(b, group, k, &entry), material)) continue;
+            // two bits for each colour say if it is there and if it stays the same
+            int flags = read_s32(b, entry + 4), target = FIRST_REGISTER + which, from = entry + 12;
+            if (!(flags >> 2 * target & 1)) continue;
+            for (int n = 0; n < target; n++) from += (flags >> 2 * n & 1) * 8;
+            if (!(flags >> 2 * target & 2)) from += read_s32(b, from) + 4 * (number > last ? 0 : number);
+            for (int n = 0; n < 3; n++) colour[n] = read_u8(b, from + n);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// flat paint skips the lights but not the final brightness
+static float show_paint(float v) { return srgb[(int)(v > 0 ? fminf(1, v * 2 * powf(v, -0.1f)) * 4096 : 0)]; }
+
+static void use_costume_colours(const Costume *c, Material *materials, int count, int number)
+{
+    uint8_t colour[3];
+    for (int i = 0; i < count; i++) {
+        for (int k = 0; k < REGISTERS; k++) {
+            if (!find_costume_colour(c, materials[i].name, k, number, colour)) continue;
+            for (int n = 0; n < 3; n++) materials[i].registers[(k + 1) * 4 + n] = show_paint(linear[colour[n]]);
         }
     }
 }
@@ -442,6 +466,23 @@ static int is_omitted(const Actor *actor, const char *material)
     return 0;
 }
 
+enum { STICKER_TRIANGLES = 8 };
+#define STICKER_LIFT 0.06f
+
+// small flat pieces like eyes sit a little higher because the surface under them gets rounded
+static void lift_sticker(Mesh *mesh, int first_point)
+{
+    Vec3 *at = mesh->positions + first_point, low = at[0], high = at[0];
+    int count = mesh->point_count - first_point;
+    for (int i = 1; i < count; i++) {
+        low = vec3(fminf(low.x, at[i].x), fminf(low.y, at[i].y), fminf(low.z, at[i].z));
+        high = vec3(fmaxf(high.x, at[i].x), fmaxf(high.y, at[i].y), fmaxf(high.z, at[i].z));
+    }
+    Vec3 across = sub(high, low);
+    float lift = STICKER_LIFT * sqrtf(dot(across, across));
+    for (int i = 0; i < count; i++) at[i] = add(at[i], scale(mesh->normals[first_point + i], lift));
+}
+
 static void add_model(Mesh *mesh, Costume *c, const Actor *actor, const Model *model, int number)
 {
     Pool *pool = c->pool;
@@ -450,6 +491,7 @@ static void add_model(Mesh *mesh, Costume *c, const Actor *actor, const Model *m
     memcpy(materials, model->materials, model->material_count * sizeof(Material));
     mesh->material_count += model->material_count;
     aim_eyes(actor, materials, model->material_count);
+    if (actor->paint_count) use_costume_colours(c, materials, model->material_count, number);
 
     const float *p = actor->placement;
     int mirrored = dot(cross(vec3(p[0], p[4], p[8]), vec3(p[1], p[5], p[9])), vec3(p[2], p[6], p[10])) < 0;
@@ -460,14 +502,18 @@ static void add_model(Mesh *mesh, Costume *c, const Actor *actor, const Model *m
     for (int i = 0; i < model->part_count; i++) {
         const Part *part = &model->parts[i];
         Material *m = &materials[part->material];
-        if (!is_shown(model, part, posed.hidden) || is_omitted(actor, m->name)) continue;
+        enum { NEVER_DRAWN = 3 };
+        if (!is_shown(model, part, posed.hidden) || is_omitted(actor, m->name) || m->cull == NEVER_DRAWN) continue;
         Vec3 move = {0};
         for (int k = 0; k < actor->paint_count; k++) {
             const Paint *paint = &actor->paints[k];
             if (strcmp(paint->material, m->name)) continue;
             m->painted = 1;
             memcpy(m->base_colour, paint->colour, sizeof m->base_colour);
-            use_costume_colour(c, m->name, number, m->base_colour);
+            uint8_t colour[3];
+            if (find_costume_colour(c, m->name, 0, number, colour)) {
+                for (int n = 0; n < 3; n++) m->base_colour[n] = linear[colour[n]];
+            }
             move = vec3(paint->move[0], paint->move[1], paint->move[2]);
         }
         prepare_material(c, m, part);
@@ -476,5 +522,6 @@ static void add_model(Mesh *mesh, Costume *c, const Actor *actor, const Model *m
         make_room(pool, mesh, part->point_count + part->triangle_count * 3);
         place_points(mesh, actor, model, &posed, part, sticker, move);
         split_triangles(pool, mesh, part, first_point, first_material + part->material, (m->cull == 1) != mirrored);
+        if (part->triangle_count <= STICKER_TRIANGLES) lift_sticker(mesh, first_point);
     }
 }

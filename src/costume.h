@@ -63,7 +63,7 @@ static void read_costume(Costume *c, Bytes b, int depth)
         for (int folder = 0; folder < group_count(b, root); folder++) {
             int group, at;
             const char *kind = group_entry(b, root, folder, &group);
-            int wanted = !strncmp(kind, "3DModels", 8) || !strncmp(kind, "Textures", 8) ||
+            int wanted = !*kind || !strncmp(kind, "3DModels", 8) || !strncmp(kind, "Textures", 8) ||
                          !strncmp(kind, "Palettes", 8) || !strncmp(kind, "AnmClr", 6);
             for (int i = 0; wanted && i < group_count(b, group); i++) {
                 const char *name = group_entry(b, group, i, &at);
@@ -74,7 +74,9 @@ static void read_costume(Costume *c, Bytes b, int depth)
         int files = read_u16(b, 6);
         for (int i = 0, at = 0x40; i < files && at + 32 < b.size; i++) {
             int size = read_s32(b, at + 4), data = at + 32;
-            if (size < 0 || size > b.size - data) break;
+            if (size < 0) break;
+            // the last one can end a few bytes early
+            size = min_int(size, b.size - data);
             read_costume(c, (Bytes){b.data + data, size}, depth + 1);
             at = data + ((size + 31) & ~31);
         }

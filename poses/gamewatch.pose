@@ -15,6 +15,7 @@ paint AGameWatch 0 0 0 0 0 0
 paint BrdZOffGameWatch 0.205079 0.205079 0.205079 0 0.03 0
 paint BrdGameWatch 0.205079 0.205079 0.205079 0 0.03 0
 paint BrdDSGameWatch 0.205079 0.205079 0.205079 0 0.03 0
+paint BrdZOffDSGameWatch 0.205079 0.205079 0.205079 0 0.03 0
 hide 2
 hide 3
 hide 4

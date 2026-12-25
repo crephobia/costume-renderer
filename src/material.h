@@ -179,6 +179,7 @@ static void read_material(Bytes b, int at, int version, const char *name, Materi
         read_stages(b, at + shader, m);
         m->full_light = find_full_light(m);
     }
+    if (m->stage_count && !m->uses_light) m->shaded = 0;
     // parts without textures are painted for half the light
     m->strength = m->layer_count ? 1 : 0.5f;
     for (int i = 0; i < 3; i++) {

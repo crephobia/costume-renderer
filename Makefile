@@ -1,5 +1,5 @@
 CC = gcc
-CFLAGS = -O3 -ffast-math -Wall -Wno-psabi -Wno-parentheses
+CFLAGS = -O3 -fwrapv -ffast-math -Wall -Wno-psabi -Wno-parentheses
 OLD = -msse2 -mtune=generic
 NEW = -mavx2 -mfma
 HEADERS = $(wildcard src/*.h)
