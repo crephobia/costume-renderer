@@ -28,7 +28,7 @@ static void draw_shadow_map(ShadowMap *map, const Mesh *mesh, const int *triangl
         Vec3 p = mesh->positions[i];
         u[i] = dot(p, map->x);
         v[i] = dot(p, map->y);
-        d[i] = dot(p, to);
+        d[i] = dot(mesh->flat[i], to);
     }
     float left = 1e9f, right = -1e9f, top = 1e9f, bottom = -1e9f;
     for (int i = 0; i < count * 3; i++) {

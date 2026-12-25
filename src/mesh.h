@@ -10,6 +10,7 @@ typedef struct {
     int material_count, point_count, point_capacity, triangle_count, head_count, edge_count, edge_capacity;
     Edge *edges;
     Vec3 *positions, *normals, *starts;
+    Vec3 *flat; // where the game has them and what decides which one is in front
     float *head_weight, *loose_weight;
     float (*uvs)[UV_SLOTS];
     int *triangles, *head_triangles;
@@ -34,6 +35,7 @@ static void make_room(Pool *pool, Mesh *mesh, int extra)
     int needed = mesh->point_count + extra, before = mesh->point_capacity, capacity;
 #define GROW(array) (capacity = before, array = pool_grow(pool, array, &capacity, needed, sizeof *array))
     GROW(mesh->positions);
+    GROW(mesh->flat);
     GROW(mesh->normals);
     GROW(mesh->head_weight);
     GROW(mesh->starts);
@@ -343,7 +345,7 @@ static void place_points(Mesh *mesh, const Actor *actor, const Model *model, con
         }
         int at = mesh->point_count++;
         mesh->normals[at] = unit(turn(actor->placement, normal));
-        mesh->positions[at] =
+        mesh->positions[at] = mesh->flat[at] =
             add(transform(actor->placement, position), sticker ? scale(mesh->normals[at], 0.004f) : move);
         mesh->head_weight[at] = in_head;
         mesh->loose_weight[at] = loose;
@@ -365,6 +367,7 @@ static int add_midpoint(Mesh *mesh, int a, int b)
     float lean = fabsf(rise) / fmaxf(sqrtf(dot(half, half)), 1e-6f);
     rise *= 0.25f * clamp01((0.5f - lean) / 0.12f);
     mesh->positions[at] = sub(middle, scale(add(na, nb), rise));
+    mesh->flat[at] = scale(add(mesh->flat[a], mesh->flat[b]), 0.5f);
     mesh->normals[at] = unit(add(na, nb));
     mesh->head_weight[at] = (mesh->head_weight[a] + mesh->head_weight[b]) / 2;
     mesh->loose_weight[at] = (mesh->loose_weight[a] + mesh->loose_weight[b]) / 2;
@@ -494,6 +497,7 @@ static void close_loose_ends(Mesh *mesh)
         float loose = mesh->loose_weight[i];
         if (loose <= 0) continue;
         mesh->positions[i] = add(scale(mesh->positions[i], 1 - loose), scale(mesh->starts[i], loose));
+        mesh->flat[i] = add(scale(mesh->flat[i], 1 - loose), scale(mesh->starts[i], loose));
         mesh->head_weight[i] += loose;
     }
 }
@@ -504,23 +508,6 @@ static int is_omitted(const Actor *actor, const char *material)
         if (!strcmp(actor->omit[i], material)) return 1;
     }
     return 0;
-}
-
-enum { STICKER_TRIANGLES = 8 };
-#define STICKER_LIFT 0.03f
-
-// small solid pieces like eyes sit a little higher because the surface under them gets rounded
-static void lift_sticker(Mesh *mesh, int first_point)
-{
-    Vec3 *at = mesh->positions + first_point, low = at[0], high = at[0];
-    int count = mesh->point_count - first_point;
-    for (int i = 1; i < count; i++) {
-        low = vec3(fminf(low.x, at[i].x), fminf(low.y, at[i].y), fminf(low.z, at[i].z));
-        high = vec3(fmaxf(high.x, at[i].x), fmaxf(high.y, at[i].y), fmaxf(high.z, at[i].z));
-    }
-    Vec3 across = sub(high, low);
-    float lift = STICKER_LIFT * sqrtf(dot(across, across));
-    for (int i = 0; i < count; i++) at[i] = add(at[i], scale(mesh->normals[first_point + i], lift));
 }
 
 static void add_model(Mesh *mesh, Costume *c, const Actor *actor, const Model *model, int number)
@@ -562,8 +549,7 @@ static void add_model(Mesh *mesh, Costume *c, const Actor *actor, const Model *m
         make_room(pool, mesh, part->point_count + part->triangle_count * 3);
         place_points(mesh, actor, model, &posed, part, sticker, move);
         split_triangles(pool, mesh, part, first_point, first_material + part->material, (m->cull == 1) != mirrored);
-        if (part->triangle_count > STICKER_TRIANGLES || m->blend) continue;
-        lift_sticker(mesh, first_point);
-        m->raised = m->cutout;
+        // small eyes that float over the skin would leave a shadow in the shape of the sheet they are on
+        if (part->triangle_count <= 8 && m->cutout && !m->blend) m->floats = 1;
     }
 }

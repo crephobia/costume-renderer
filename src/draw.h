@@ -46,8 +46,8 @@ static Projected project(Pool *pool, const Scene *scene, Box box, float zoom)
     Projected p = {NEW(pool, float, count), NEW(pool, float, count), NEW(pool, float, count)};
     for (int i = 0; i < count; i++) {
         Vec3 d = sub(mesh->positions[i], view->eye);
-        float z = -dot(d, view->back);
-        p.inverse_depth[i] = z < 0.1f ? -1 : 1 / z;
+        float z = -dot(d, view->back), flat = -dot(sub(mesh->flat[i], view->eye), view->back);
+        p.inverse_depth[i] = fminf(z, flat) < 0.1f ? -1 : 1 / flat;
         p.x[i] = scene->pose->width * zoom / 2 + dot(d, view->right) * scene->focal / z - box.x * zoom;
         p.y[i] = scene->pose->height * zoom / 2 - dot(d, view->up) * scene->focal / z - box.y * zoom;
     }
@@ -239,11 +239,10 @@ static void draw_veils(Pool *pool, Scene *scene, const short *materials, Veil *v
 }
 
 // soft fur sheets let light through and hard edged ones only where they are clear
-// raised eyes belong flat on the skin so they shade nothing
 static int casts_shadow(const Mesh *mesh, const Material *m, const int *triangle)
 {
     static const float spots[4][2] = {{0.33f, 0.33f}, {0.1f, 0.1f}, {0.8f, 0.1f}, {0.1f, 0.8f}};
-    if (m->see_through || m->raised) return 0;
+    if (m->see_through || m->floats) return 0;
     if (!m->cutout) return 1;
     float covered = 0;
     for (int i = 0; i < 4; i++) covered += get_coverage(m, mesh, triangle, spots[i][0], spots[i][1]);
