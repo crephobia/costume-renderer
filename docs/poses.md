@@ -41,3 +41,20 @@ A pose can have up to four lights.
 | `nth number` | which of the matching models to pick, from 0 |
 
 Without `know`, the model with the most triangles is used.
+
+## Converting CSProject scenes
+
+    blender -b scene.blend -P tools/scene_to_pose.py -- output.pose [--like existing.pose] [--crops folder]
+
+This copies the camera, lights, crops and bones from the scene. Your .blend isn't changed.
+
+Some things only exist in the game's own model, like which parts are hidden by default or where the eyes look. `--like` copies those lines from a pose you already have for the same fighter. Without it you get the pose, but extra hands or faces might show up until you add the `hide` lines yourself.
+
+The crops are found by themselves if the scene is still inside the CSProject folder. Otherwise, point `--crops` to the fighter's "Crops and Masks" folder.
+
+A few things need fixing by hand:
+
+- Stock icons use CSProject's framing. The poses in this repo were resized to match Project+, so copy the `crop stc` line from one of those if the head is the wrong size.
+- Held items that aren't in the costume file, like Snake's gun, are skipped. The two `.prop` files here were made separately.
+- Zero Suit Samus's gun has no working rig in her scene, so its `model` line ends up wrong.
+- If the whole fighter comes out too big or small, adjust `usual body`. Olimar needs this.

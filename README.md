@@ -61,6 +61,12 @@ To build the Windows exe from Linux:
 
 The files in `poses` are plain text, so you can change the camera, lights and pose without rebuilding anything. [docs/poses.md](docs/poses.md) lists what each line does.
 
+If you'd rather pose in Blender, `tools/scene_to_pose.py` turns a CSProject scene into a pose file. Close the scene first, then run this in the costume-renderer folder:
+
+    blender -b Mario_Standard.blend -P tools/scene_to_pose.py -- mario.pose --like poses/mario.pose
+
+Use the full path to `blender.exe` if it says blender isn't a command. [More on that here](docs/poses.md#converting-csproject-scenes).
+
 ## Credits
 
 The poses, cameras and lighting are from CSProject, and the people who made them are listed in [CREDITS.md](CREDITS.md).
