@@ -2,7 +2,6 @@
 #include "file.h"
 #include "vec3.h"
 
-// see docs/poses.md for what each line of a pose file means
 enum { CSP, BP, STC };
 enum { MAX_ACTORS = 6, MAX_LIGHTS = 4, MAX_FACES = 4, MAX_OTHERS = 4 };
 typedef char Name[48];
