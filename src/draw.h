@@ -1,0 +1,262 @@
+#pragma once
+#include "shade.h"
+
+typedef struct {
+    int x, y, width, height;
+} Box;
+typedef struct {
+    int width, height;
+    float *pixels, *halo;
+} Picture;
+
+// see through pixels wait here until everything solid is drawn
+enum { MAX_VEILS = 3 };
+typedef struct {
+    float inverse_depth, b, c, alpha;
+    int triangle;
+} Veil;
+
+typedef struct {
+    float *x, *y, *inverse_depth;
+} Projected;
+
+INLINE int clip(float at, float step, float *from, float *to)
+{
+    if (step > 0) {
+        *from = fmaxf(*from, -at / step);
+    } else if (step < 0) {
+        *to = fminf(*to, -at / step);
+    } else if (at < 0) {
+        return 0;
+    }
+    return *from <= *to;
+}
+
+static View get_view(const Pose *pose)
+{
+    const float *c = pose->camera;
+    return (View){{c[0], c[4], c[8]}, {c[1], c[5], c[9]}, {c[2], c[6], c[10]}, {c[3], c[7], c[11]}};
+}
+
+static Projected project(Pool *pool, const Scene *scene, Box box, float zoom)
+{
+    const Mesh *mesh = scene->mesh;
+    const View *view = &scene->view;
+    int count = mesh->point_count;
+    Projected p = {NEW(pool, float, count), NEW(pool, float, count), NEW(pool, float, count)};
+    for (int i = 0; i < count; i++) {
+        Vec3 d = sub(mesh->positions[i], view->eye);
+        float z = -dot(d, view->back);
+        p.inverse_depth[i] = z < 0.1f ? -1 : 1 / z;
+        p.x[i] = scene->pose->width * zoom / 2 + dot(d, view->right) * scene->focal / z - box.x * zoom;
+        p.y[i] = scene->pose->height * zoom / 2 - dot(d, view->up) * scene->focal / z - box.y * zoom;
+    }
+    return p;
+}
+
+static void keep_veil(Veil *veils, Veil veil)
+{
+    for (int i = 0; i < MAX_VEILS; i++) {
+        if (veil.inverse_depth <= veils[i].inverse_depth) continue;
+        Veil old = veils[i];
+        veils[i] = veil;
+        veil = old;
+    }
+}
+
+// finds the nearest surface of every pixel
+static Veil *find_surfaces(Pool *pool, const Scene *scene, const Projected *p, const short *materials, int count,
+                           int head_only, float *depth, Hit *hits)
+{
+    const Mesh *mesh = scene->mesh;
+    int width = scene->width, height = scene->height;
+    Veil *veils = 0;
+    for (int n = 0; n < count; n++) {
+        const int *t = scene->triangles + n * 3;
+        const Material *m = &mesh->materials[materials[n]];
+        const float inverse[3] = {p->inverse_depth[t[0]], p->inverse_depth[t[1]], p->inverse_depth[t[2]]};
+        if (inverse[0] < 0 || inverse[1] < 0 || inverse[2] < 0) continue;
+        float x0 = p->x[t[0]], y0 = p->y[t[0]], x1 = p->x[t[1]] - x0, y1 = p->y[t[1]] - y0, x2 = p->x[t[2]] - x0,
+              y2 = p->y[t[2]] - y0;
+        float area = x1 * y2 - x2 * y1, z1 = inverse[1] - inverse[0], z2 = inverse[2] - inverse[0];
+        int one_sided = m->cull == 1 || m->cull == 2;
+        if (fabsf(area) < 1e-6f || (one_sided && area < 0)) continue;
+
+        const float head[3] = {mesh->head_weight[t[0]], mesh->head_weight[t[1]], mesh->head_weight[t[2]]};
+        int crosses_neck = head_only && fminf(head[0], fminf(head[1], head[2])) < 0.5f;
+        int left = max_int(0, (int)ceilf(x0 + fminf(0, fminf(x1, x2)) - 0.5f)),
+            right = min_int(width - 1, (int)(x0 + fmaxf(0, fmaxf(x1, x2))));
+        int top = max_int(0, (int)ceilf(y0 + fminf(0, fminf(y1, y2)) - 0.5f)),
+            bottom = min_int(height - 1, (int)(y0 + fmaxf(0, fmaxf(y1, y2))));
+        float b_dx = y2 * (1 / area), c_dx = -y1 * (1 / area);
+        for (int y = top; y <= bottom && left <= right; y++) {
+            float fx = left + 0.5f - x0, fy = y + 0.5f - y0, from = 0, to = right - left;
+            float b_row = (fx * y2 - x2 * fy) * (1 / area), c_row = (x1 * fy - fx * y1) * (1 / area);
+            if (!clip(b_row, b_dx, &from, &to) || !clip(c_row, c_dx, &from, &to) ||
+                !clip(1 - b_row - c_row, -b_dx - c_dx, &from, &to))
+                continue;
+            for (int k = (int)ceilf(from); k <= (int)to; k++) {
+                float b = b_row + b_dx * k, c = c_row + c_dx * k, q = inverse[0] + b * z1 + c * z2;
+                int at = y * width + left + k;
+                if (q <= depth[at]) continue;
+                b *= inverse[1] / q;
+                c *= inverse[2] / q;
+                if (crosses_neck && head[0] * (1 - b - c) + head[1] * b + head[2] * c < 0.5f) continue;
+                if (m->cutout) {
+                    float alpha = get_coverage(m, mesh, t, b, c);
+                    if (alpha < 0.02f) continue;
+                    if (alpha < 0.97f || m->additive) {
+                        if (!veils) veils = NEW(pool, Veil, width * height * MAX_VEILS);
+                        keep_veil(veils + at * MAX_VEILS, (Veil){q, b, c, alpha, n});
+                        continue;
+                    }
+                }
+                depth[at] = q;
+                hits[at] = (Hit){n, b, c};
+            }
+        }
+    }
+    return veils;
+}
+
+INLINE float reach(const float *depth, const float *distance, int at, float step, float best)
+{
+    return depth[at] > 0 ? fminf(best, distance[at] + step) : best;
+}
+
+// pixels from the nearest outline where something further away shows
+static float *measure_outline_distance(Pool *pool, const float *depth, int width, int height)
+{
+    const float diagonal = 1.414f;
+    float *distance = NEW_RAW(pool, float, width *height);
+    for (int y = 0; y < height; y++) {
+        for (int x = 0; x < width; x++) {
+            int at = y * width + x, has_left = x > 0, has_right = x < width - 1, has_up = y > 0,
+                has_down = y < height - 1;
+            float z = depth[at], gap = z - 0.1f * z * z;
+            distance[at] = 0;
+            if (z <= 0) continue;
+            int at_edge = (has_left && depth[at - 1] < gap) || (has_right && depth[at + 1] < gap) ||
+                          (has_up && depth[at - width] < gap) || (has_down && depth[at + width] < gap);
+            float best = at_edge ? 0.5f : 1e3f;
+            if (has_left) best = reach(depth, distance, at - 1, 1, best);
+            if (has_up) best = reach(depth, distance, at - width, 1, best);
+            if (has_up && has_left) best = reach(depth, distance, at - width - 1, diagonal, best);
+            if (has_up && has_right) best = reach(depth, distance, at - width + 1, diagonal, best);
+            distance[at] = best;
+        }
+    }
+    for (int y = height - 1; y >= 0; y--) {
+        for (int x = width - 1; x >= 0; x--) {
+            int at = y * width + x, has_left = x > 0, has_right = x < width - 1, has_down = y < height - 1;
+            float best = distance[at];
+            if (depth[at] <= 0) continue;
+            if (has_right) best = reach(depth, distance, at + 1, 1, best);
+            if (has_down) best = reach(depth, distance, at + width, 1, best);
+            if (has_down && has_left) best = reach(depth, distance, at + width - 1, diagonal, best);
+            if (has_down && has_right) best = reach(depth, distance, at + width + 1, diagonal, best);
+            distance[at] = best;
+        }
+    }
+    return distance;
+}
+
+// shades a row in runs of up to eight pixels that share a material
+static void shade_row(const Scene *scene, const short *materials, const Hit *hits, const float *shown, int y)
+{
+    int count = 0, xs[8], ys[8], current = -1;
+    const Hit *run[8];
+    for (int x = 0; x < scene->width; x++) {
+        int at = y * scene->width + x;
+        if (shown[at] <= 0) continue;
+        int material = materials[hits[at].triangle];
+        if (count && (material != current || count == 8)) {
+            shade(scene, &scene->mesh->materials[current], count, xs, ys, run);
+            count = 0;
+        }
+        current = material;
+        xs[count] = x;
+        ys[count] = y;
+        run[count++] = &hits[at];
+    }
+    if (count) shade(scene, &scene->mesh->materials[current], count, xs, ys, run);
+}
+
+static void draw_veils(Pool *pool, Scene *scene, const short *materials, const Veil *veils, Hit *hits)
+{
+    int width = scene->width, height = scene->height;
+    float *out = scene->out, *sheet = NEW_RAW(pool, float, width *height * 4),
+          *shown = NEW_RAW(pool, float, width *height);
+    scene->out = sheet;
+    scene->veil_depth = shown;
+    scene->halo = 0;
+    for (int layer = MAX_VEILS - 1; layer >= 0; layer--) {
+        for (int at = 0; at < width * height; at++) {
+            const Veil *veil = &veils[at * MAX_VEILS + layer];
+            shown[at] = veil->inverse_depth > scene->depth[at] ? veil->inverse_depth : 0;
+            if (shown[at]) hits[at] = (Hit){veil->triangle, veil->b, veil->c};
+        }
+        for (int y = 0; y < height; y++) shade_row(scene, materials, hits, shown, y);
+        for (int at = 0; at < width * height; at++) {
+            const Veil *veil = &veils[at * MAX_VEILS + layer];
+            if (!shown[at]) continue;
+            float *to = out + at * 4,
+                  keep = scene->mesh->materials[materials[veil->triangle]].additive ? 1 : 1 - veil->alpha;
+            for (int j = 0; j < 3; j++) to[j] = fminf(1, to[j] * keep + sheet[at * 4 + j] * veil->alpha);
+            to[3] = fminf(1, to[3] * keep + veil->alpha);
+        }
+    }
+}
+
+static const int *without_see_through(Pool *pool, const Mesh *mesh, const int *triangles, const short *materials,
+                                      int *count)
+{
+    int *solid = NEW(pool, int, *count * 3), kept = 0;
+    for (int i = 0; i < *count; i++) {
+        if (!mesh->materials[materials[i]].see_through) memcpy(solid + kept++ * 3, triangles + i * 3, 12);
+    }
+    *count = kept;
+    return solid;
+}
+
+static Picture draw(Pool *pool, const Mesh *mesh, const Pose *pose, int head_only, Box box, float zoom, int shadow_size)
+{
+    const int *triangles = head_only ? mesh->head_triangles : mesh->triangles;
+    const short *materials = head_only ? mesh->head_materials : mesh->materials_of;
+    int count = head_only ? mesh->head_count : mesh->triangle_count, casters = count;
+    int width = (int)lrintf(box.width * zoom), height = (int)lrintf(box.height * zoom);
+    Picture picture = {width, height, NEW(pool, float, width *height * 4), 0};
+    for (int i = 0; i < count && !head_only && !picture.halo; i++) {
+        if (mesh->materials[materials[i]].halo) picture.halo = NEW(pool, float, width *height);
+    }
+
+    const int *solid = without_see_through(pool, mesh, triangles, materials, &casters);
+    float *depth = NEW(pool, float, width *height);
+    Hit *hits = NEW_RAW(pool, Hit, width * height);
+    Scene scene = {
+        .pose = pose,
+        .mesh = mesh,
+        .triangles = triangles,
+        .view = get_view(pose),
+        .areas = make_area_lights(pool, pose, mesh, solid, casters, shadow_size),
+        .width = width,
+        .height = height,
+        .focal = pose->focal * pose->width * zoom,
+        .depth = depth,
+        .out = picture.pixels,
+        .halo = picture.halo,
+    };
+    for (int i = 0; i < pose->light_count; i++) {
+        const Light *light = &pose->lights[i], *key = &pose->lights[scene.key_light];
+        int stronger =
+            dot(light->to, scene.view.back) * light->colour.x > dot(key->to, scene.view.back) * key->colour.x;
+        if (light->casts_shadow && stronger) scene.key_light = i;
+    }
+
+    Projected projected = project(pool, &scene, box, zoom);
+    Veil *veils = find_surfaces(pool, &scene, &projected, materials, count, head_only, depth, hits);
+    scene.outline_distance = measure_outline_distance(pool, depth, width, height);
+    for (int y = 0; y < height; y++) shade_row(&scene, materials, hits, depth, y);
+    if (veils) draw_veils(pool, &scene, materials, veils, hits);
+    return picture;
+}

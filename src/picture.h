@@ -1,0 +1,186 @@
+#pragma once
+#include "draw.h"
+
+typedef struct {
+    float left, top, right, bottom;
+} Rect;
+
+static Rect get_bounds(const Mesh *mesh, const Pose *pose, int head_only)
+{
+    const int *triangles = head_only ? mesh->head_triangles : mesh->triangles;
+    int count = head_only ? mesh->head_count : mesh->triangle_count;
+    View view = get_view(pose);
+    Rect r = {1e9f, 1e9f, -1e9f, -1e9f};
+    for (int i = 0; i < count * 3; i++) {
+        if (head_only && mesh->head_weight[triangles[i]] < 0.5f) continue;
+        Vec3 d = sub(mesh->positions[triangles[i]], view.eye);
+        float zoom = pose->focal * pose->width / -dot(d, view.back);
+        float x = pose->width / 2.f + dot(d, view.right) * zoom, y = pose->height / 2.f - dot(d, view.up) * zoom;
+        r.left = fminf(r.left, x);
+        r.right = fmaxf(r.right, x);
+        r.top = fminf(r.top, y);
+        r.bottom = fmaxf(r.bottom, y);
+    }
+    return r;
+}
+
+// the poses own crop moved and zoomed to fit skins of another size
+static Box fit_crop(const float *crop, const float *usual, Rect now)
+{
+    float width = crop[2] - crop[0], height = crop[3] - crop[1];
+    float zoom = fmaxf((now.right - now.left) / (usual[2] - usual[0]), (now.bottom - now.top) / (usual[3] - usual[1]));
+    int fits = now.left >= crop[0] - 2 && now.right <= crop[2] + 2 && now.top >= crop[1] - 2;
+    if (zoom > 0.93f && zoom < 1.04f && fits) return (Box){crop[0], crop[1], width, height};
+    float middle = (crop[0] + crop[2]) / 2 - (usual[0] + usual[2]) / 2, top = crop[1] - usual[1];
+    width *= zoom;
+    height *= zoom;
+    return (Box){(int)((now.left + now.right) / 2 + middle * zoom - width / 2), (int)(now.top + top * zoom), (int)width,
+                 (int)height};
+}
+
+// averages rows down to a new width and swaps rows with columns so running it twice resizes both ways
+static float *shrink_rows(Pool *pool, const float *in, int width, int height, int channels, float from, float length,
+                          int new_width)
+{
+    float *out = NEW(pool, float, new_width *height *channels), step = length / new_width, weights[256];
+    for (int x = 0; x < new_width; x++) {
+        float start = from + x * step, end = start + step;
+        int first = (int)floorf(start), count = min_int(256, (int)ceilf(end) - first), skip = max_int(0, -first),
+            stop = min_int(count, width - first);
+        for (int i = 0; i < count; i++)
+            weights[i] = fmaxf(0, fminf(end, first + i + 1) - fmaxf(start, first + i)) / step;
+        for (int y = 0; y < height; y++) {
+            float sum[4] = {0};
+            for (int i = skip; i < stop; i++) {
+                const float *p = in + (y * width + first + i) * channels;
+                for (int k = 0; k < channels; k++) sum[k] += p[k] * weights[i];
+            }
+            for (int k = 0; k < channels; k++) out[(x * height + y) * channels + k] = sum[k];
+        }
+    }
+    return out;
+}
+
+static float *resize(Pool *pool, const float *in, const Picture *picture, int channels, Rect from, int width,
+                     int height)
+{
+    float *turned =
+        shrink_rows(pool, in, picture->width, picture->height, channels, from.left, from.right - from.left, width);
+    return shrink_rows(pool, turned, picture->height, width, channels, from.top, from.bottom - from.top, height);
+}
+
+static void blur(Pool *pool, float *pixels, int width, int height, float sigma)
+{
+    float weights[64], sum = 0, *row_sums = NEW(pool, float, width *height);
+    int radius = min_int(31, (int)ceilf(sigma * 2.7f));
+    for (int i = -radius; i <= radius; i++) sum += weights[i + radius] = expf(-i * i / (2 * sigma * sigma));
+    for (int pass = 0; pass < 2; pass++) {
+        memset(row_sums, 0, sizeof(float) * width * height);
+        for (int y = 0; y < height; y++) {
+            for (int i = -radius; i <= radius; i++) {
+                float weight = weights[i + radius] / sum;
+                for (int x = max_int(0, -i); x < min_int(width, width - i); x++)
+                    row_sums[y * width + x] += pixels[y * width + x + i] * weight;
+            }
+        }
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) pixels[x * height + y] = row_sums[y * width + x];
+        }
+        int swap = width;
+        width = height;
+        height = swap;
+    }
+}
+
+static uint8_t *cut_out(Pool *pool, const Picture *picture, Box part, Box box, float zoom, int width, int height)
+{
+    Rect from = {(part.x - box.x) * zoom, (part.y - box.y) * zoom};
+    from.right = from.left + part.width * zoom;
+    from.bottom = from.top + part.height * zoom;
+    float *pixels = resize(pool, picture->pixels, picture, 4, from, width, height), *inner = 0, *outer = 0;
+    if (picture->halo) {
+        float unit_size = (float)width / part.width;
+        inner = resize(pool, picture->halo, picture, 1, from, width, height);
+        outer = NEW(pool, float, width *height);
+        memcpy(outer, inner, sizeof(float) * width * height);
+        blur(pool, inner, width, height, 1.55f * unit_size);
+        blur(pool, outer, width, height, 6.2f * unit_size);
+    }
+    uint8_t *out = NEW(pool, uint8_t, width * height * 4);
+    for (int i = 0; i < width * height; i++) {
+        const float *p = pixels + i * 4;
+        float alpha = clamp01(p[3]), glow = inner ? fminf(1, inner[i] * 1.1f + outer[i] * 0.3f) * (1 - alpha) : 0,
+              full = alpha + glow;
+        if (full < 0.002f) continue;
+        for (int k = 0; k < 3; k++) out[i * 4 + k] = (fmaxf(0, fminf(alpha, p[k])) + glow) / full * 255 + 0.5f;
+        out[i * 4 + 3] = full * 255 + 0.5f;
+    }
+    return out;
+}
+
+// solid black and two pixels wide so it is still a whole pixel at the games size
+static uint8_t *add_outline(Pool *pool, uint8_t *in, int width, int height)
+{
+    const float reach = 2.5f;
+    const int edge = 2, radius = 4;
+    uint8_t *out = NEW(pool, uint8_t, width * height * 4);
+    for (int y = 0; y < height; y++) {
+        for (int x = 0; x < width; x++) {
+            if (x < edge || y < edge || x >= width - edge || y >= height - edge) in[(y * width + x) * 4 + 3] = 0;
+        }
+    }
+    for (int y = 0; y < height; y++) {
+        for (int x = 0; x < width; x++) {
+            float line = 0;
+            for (int v = max_int(0, y - radius); v <= min_int(height - 1, y + radius); v++) {
+                for (int u = max_int(0, x - radius); u <= min_int(width - 1, x + radius); u++) {
+                    float distance = sqrtf((u - x) * (u - x) + (v - y) * (v - y));
+                    line = fmaxf(line, clamp01(reach + 0.5f - distance) * in[(v * width + u) * 4 + 3] / 255.f);
+                }
+            }
+            int at = (y * width + x) * 4;
+            float alpha = in[at + 3] / 255.f, full = alpha + line * (1 - alpha);
+            if (full <= 0) continue;
+            for (int k = 0; k < 3; k++) out[at + k] = in[at + k] * alpha / full;
+            out[at + 3] = full * 255 + 0.5f;
+        }
+    }
+    return out;
+}
+
+static void write_chunk(FILE *file, const char *tag, const uint8_t *data, uint32_t size)
+{
+    uint32_t crc = crc32(0, (const uint8_t *)tag, 4);
+    if (size) crc = crc32(crc, data, size);
+    uint8_t head[4] = {size >> 24, size >> 16, size >> 8, size}, tail[4] = {crc >> 24, crc >> 16, crc >> 8, crc};
+    fwrite(head, 1, 4, file);
+    fwrite(tag, 1, 4, file);
+    fwrite(data, 1, size, file);
+    fwrite(tail, 1, 4, file);
+}
+
+static int write_png(Pool *pool, const char *out, const char *kind, const uint8_t *pixels, int width, int height)
+{
+    enum { SAME_AS_LEFT = 1, SAME_AS_ABOVE = 2 };
+    int stride = width * 4;
+    uint8_t *rows = NEW(pool, uint8_t, (stride + 1) * height), *to = rows;
+    for (int y = 0; y < height; y++) {
+        const uint8_t *row = pixels + y * stride;
+        *to++ = y ? SAME_AS_ABOVE : SAME_AS_LEFT;
+        for (int i = 0; i < stride; i++) *to++ = row[i] - (y ? row[i - stride] : i > 3 ? row[i - 4] : 0);
+    }
+    uLongf size = compressBound((stride + 1) * height);
+    uint8_t *packed = NEW(pool, uint8_t, size);
+    compress2(packed, &size, rows, (stride + 1) * height, 4);
+
+    char path[1100];
+    snprintf(path, sizeof path, "%s_%s.png", out, kind);
+    FILE *file = open_file(path, "wb");
+    if (!file) return 0;
+    uint8_t header[13] = {0, 0, width >> 8, width, 0, 0, height >> 8, height, 8, 6};
+    fwrite("\x89PNG\r\n\x1a\n", 1, 8, file);
+    write_chunk(file, "IHDR", header, sizeof header);
+    write_chunk(file, "IDAT", packed, size);
+    write_chunk(file, "IEND", header, 0);
+    return !fclose(file);
+}

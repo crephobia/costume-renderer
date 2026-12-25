@@ -1,0 +1,359 @@
+#pragma once
+#include "costume.h"
+#include "tables.h"
+
+typedef struct {
+    int material_count, point_count, point_capacity, triangle_count, head_count;
+    Vec3 *positions, *normals;
+    float *head_weight;
+    float (*uvs)[UV_SLOTS];
+    int *triangles, *head_triangles;
+    short *materials_of, *head_materials;
+    Material *materials;
+} Mesh;
+
+static Mesh new_mesh(Pool *pool, int triangles, int materials)
+{
+    // every triangle is split in four
+    return (Mesh){
+        .materials = NEW(pool, Material, materials + 1),
+        .triangles = NEW(pool, int, triangles * 12 + 3),
+        .materials_of = NEW(pool, short, triangles * 4 + 1),
+        .head_triangles = NEW(pool, int, triangles * 12 + 3),
+        .head_materials = NEW(pool, short, triangles * 4 + 1),
+    };
+}
+
+static void make_room(Pool *pool, Mesh *mesh, int extra)
+{
+    int needed = mesh->point_count + extra, before = mesh->point_capacity, capacity;
+#define GROW(array) (capacity = before, array = pool_grow(pool, array, &capacity, needed, sizeof *array))
+    GROW(mesh->positions);
+    GROW(mesh->normals);
+    GROW(mesh->head_weight);
+    GROW(mesh->uvs);
+#undef GROW
+    mesh->point_capacity = capacity;
+}
+
+typedef float Matrix[12];
+
+typedef struct {
+    Matrix *bones;
+    uint8_t *in_head, *hidden;
+} Posed;
+
+// parts are hidden by bone number or name
+static int is_hidden(const Actor *actor, const Bone *bone)
+{
+    for (int i = 0; i < actor->hide_count; i++) {
+        const char *hide = actor->hide[i];
+        int is_number = *hide >= '0' && *hide <= '9';
+        if (is_number ? atoi(hide) == bone->index : !strcmp(hide, bone->name)) return 1;
+    }
+    return 0;
+}
+
+static Posed pose_bones(Pool *pool, const Actor *actor, const Model *model)
+{
+    int count = model->bone_count + 1;
+    Posed posed = {NEW(pool, Matrix, count), NEW(pool, uint8_t, count), NEW(pool, uint8_t, count)};
+    for (int i = 0; i < model->bone_count; i++) {
+        const Bone *bone = &model->bones[i];
+        const float *parent = bone->parent >= 0 ? posed.bones[bone->parent] : 0;
+        const PoseBone *change = 0;
+        for (int k = 0; k < actor->bone_count; k++) {
+            if (!strcmp(actor->bones[k].name, bone->name)) change = &actor->bones[k];
+        }
+        float *m = posed.bones[i];
+        for (int row = 0; row < 3; row++) {
+            for (int k = 0; k < 3; k++) {
+                m[row * 4 + k] = change ? change->turn[row * 3 + k] : parent ? parent[row * 4 + k] : row == k;
+            }
+        }
+        Vec3 rest = vec3(bone->bind[3], bone->bind[7], bone->bind[11]), at = parent ? transform(parent, rest) : rest;
+        if (change) at = add(at, vec3(change->move[0], change->move[1], change->move[2]));
+        Vec3 origin = sub(at, turn(m, rest));
+        m[3] = origin.x;
+        m[7] = origin.y;
+        m[11] = origin.z;
+        posed.in_head[i] = !strcmp(bone->name, actor->head_bone) || (parent && posed.in_head[bone->parent]);
+        posed.hidden[i] = is_hidden(actor, bone) || (parent && posed.hidden[bone->parent]);
+    }
+    return posed;
+}
+
+static int find_bone(const Model *model, const char *name)
+{
+    for (int i = model->bone_count - 1; i >= 0; i--) {
+        if (!strcmp(model->bones[i].name, name)) return i;
+    }
+    return -1;
+}
+
+static int face_uses(const Model *model, int bone, int material)
+{
+    for (int i = 0; i < model->part_count; i++) {
+        const Part *part = &model->parts[i];
+        if (part->triangle_count && part->bone == bone && part->material == material) return 1;
+    }
+    return 0;
+}
+
+// a skin keeps its normal face unless its posed one is made of the same materials
+static void pick_faces(const Actor *actor, const Model *model, uint8_t *hidden)
+{
+    int normal[MAX_FACES], posed[MAX_FACES];
+    for (int i = 0; i < actor->face_count; i++) {
+        normal[i] = find_bone(model, actor->faces[i].normal);
+        posed[i] = find_bone(model, actor->faces[i].posed);
+        if (normal[i] < 0 || posed[i] < 0 || !model->bones[posed[i]].visible) return;
+        int found = 0;
+        for (int k = 0; k < model->part_count; k++) {
+            const Part *part = &model->parts[k];
+            if (!part->triangle_count || part->bone != posed[i]) continue;
+            if (!face_uses(model, normal[i], part->material)) return;
+            found = 1;
+        }
+        if (!found) return;
+    }
+    for (int i = 0; i < actor->face_count; i++) {
+        hidden[normal[i]] = 1;
+        hidden[posed[i]] = 0;
+    }
+}
+
+static int is_shown(const Model *model, const Part *part, const uint8_t *hidden)
+{
+    if (!part->triangle_count) return 0;
+    return part->bone >= model->bone_count || (model->bones[part->bone].visible && !hidden[part->bone]);
+}
+
+static void aim_eyes(const Actor *actor, Material *materials, int count)
+{
+    for (int i = 0; i < actor->look_count; i++) {
+        const Look *look = &actor->looks[i];
+        for (int k = 0; k < count; k++) {
+            Material *m = &materials[k];
+            if (strcmp(look->material, m->name) || look->layer < 0 || look->layer >= m->layer_count) continue;
+            Layer *layer = &m->layers[look->layer];
+            if (layer->projection != FROM_UV) continue;
+            memcpy(layer->scale, look->scale, sizeof layer->scale);
+            memcpy(layer->move, look->move, sizeof layer->move);
+            layer->turn_cos = 1;
+            layer->turn_sin = 0;
+            if (m->stage_count && look->layer == 0) m->simple = 0;
+        }
+    }
+}
+
+static void use_costume_colour(const Costume *c, const char *material, int number, float *colour)
+{
+    for (int i = 0; i < c->track_count; i++) {
+        Bytes b = c->tracks[i].file;
+        int at = c->tracks[i].at, group = at + read_s32(b, at + 16), last = read_u16(b, at + 0x1c), entry;
+        for (int k = 0; k < group_count(b, group); k++) {
+            if (strcmp(group_entry(b, group, k, &entry), material) || read_s32(b, entry + 4) != 0x100) continue;
+            int from = entry + 12 + read_s32(b, entry + 12) + 4 * (number > last ? 0 : number);
+            for (int j = 0; j < 3; j++) colour[j] = linear[read_u8(b, from + j)];
+            return;
+        }
+    }
+}
+
+// a reflection that turns white at the very edge is meant to look like it glows
+static int has_bright_edge(const Texture *t)
+{
+    float sum = 0;
+    for (int i = 0; i < 256; i++) {
+        float angle = i * 0.0245437f;
+        int x = (0.5f + 0.488f * cosf(angle)) * t->width, y = (0.5f + 0.488f * sinf(angle)) * t->height;
+        const uint8_t *p = t->pixels + (y * t->width + x) * 4;
+        sum += p[0] + p[1] + p[2];
+    }
+    return sum > 200 * 256 * 3;
+}
+
+static int is_painted_on(const Part *part, float full_light)
+{
+    for (int i = 0; i < part->point_count; i++) {
+        for (int k = 0; k < 3; k++) {
+            if (part->points[i].uv[DYE_SLOT + k] < 0.96f * full_light) return 1;
+        }
+    }
+    return 0;
+}
+
+static void prepare_material(Costume *c, Material *m, const Part *part)
+{
+    int tests_alpha = (m->alpha_test & 0xff0000) != 0x3f0000,
+        used = m->simple ? min_int(m->layer_count, 1) : m->layer_count, has_alpha = 0;
+    for (int i = 0; i < used; i++) {
+        Layer *layer = &m->layers[i];
+        if (!layer->texture) layer->texture = find_texture(c, layer->texture_name);
+        if (!layer->texture) continue;
+        has_alpha |= layer->texture->has_alpha;
+        if (layer->projection != FROM_UV && has_bright_edge(layer->texture)) m->halo = 1;
+    }
+    m->cutout = (m->blend && (!m->simple || has_alpha)) || (tests_alpha && has_alpha);
+    if (m->dyed == MAYBE_DYED && m->uses_light && is_painted_on(part, m->full_light)) {
+        m->dyed = DYED;
+        m->simple = 0;
+    }
+}
+
+// stickers share their points with what they are stuck to and have to curve the same way or they sink in
+static const Vec3 *find_sticker_normals(Pool *pool, const Model *model, const Part *sticker, const uint8_t *hidden)
+{
+    int differs = 0;
+    Vec3 *normals = NEW(pool, Vec3, sticker->point_count + 1);
+    for (int i = 0; i < sticker->point_count; i++) {
+        const Point *a = &sticker->points[i];
+        float best = 0.7f;
+        for (int k = 0; k < model->part_count; k++) {
+            const Part *part = &model->parts[k];
+            if (part->material == sticker->material || !is_shown(model, part, hidden)) continue;
+            for (int j = 0; j < part->point_count; j++) {
+                const Point *b = &part->points[j];
+                Vec3 gap = sub(a->position, b->position);
+                if (a->node != b->node || fabsf(gap.x) >= 0.02f || fabsf(gap.y) >= 0.02f || fabsf(gap.z) >= 0.02f)
+                    continue;
+                float match = dot(unit(a->normal), unit(b->normal));
+                if (match <= best) continue;
+                best = match;
+                normals[i] = b->normal;
+            }
+        }
+        if (best == 0.7f) return 0;
+        differs |= best < 0.995f;
+    }
+    return differs ? normals : 0;
+}
+
+static void place_points(Mesh *mesh, const Actor *actor, const Model *model, const Posed *posed, const Part *part,
+                         const Vec3 *sticker, Vec3 move)
+{
+    for (int i = 0; i < part->point_count; i++) {
+        const Point *point = &part->points[i];
+        Vec3 position = point->position, normal = sticker ? sticker[i] : point->normal;
+        float in_head = 0;
+        int node = point->node, bone = node >= 0 && node < model->node_count ? model->node_bone[node] : -1;
+        if (bone >= 0) {
+            const float *bind = model->bones[bone].bind;
+            position = transform(posed->bones[bone], transform(bind, position));
+            normal = turn(posed->bones[bone], turn(bind, normal));
+            in_head = posed->in_head[bone];
+        } else if (model->node_blend && node >= 0 && node < MAX_NODES && model->node_blend[node].count) {
+            const Blend *blend = &model->node_blend[node];
+            Vec3 sum = {0}, normal_sum = {0};
+            for (int k = 0; k < blend->count; k++) {
+                Weight w = blend->weights[k];
+                if (w.bone < 0) continue;
+                sum = add(sum, scale(transform(posed->bones[w.bone], position), w.weight));
+                normal_sum = add(normal_sum, scale(turn(posed->bones[w.bone], normal), w.weight));
+                if (posed->in_head[w.bone]) in_head += w.weight;
+            }
+            position = sum;
+            normal = normal_sum;
+        }
+        int at = mesh->point_count++;
+        mesh->normals[at] = unit(turn(actor->placement, normal));
+        mesh->positions[at] =
+            add(transform(actor->placement, position), sticker ? scale(mesh->normals[at], 0.004f) : move);
+        mesh->head_weight[at] = in_head;
+        memcpy(mesh->uvs[at], point->uv, sizeof point->uv);
+    }
+}
+
+static int add_midpoint(Mesh *mesh, int a, int b)
+{
+    int at = mesh->point_count++;
+    Vec3 pa = mesh->positions[a], pb = mesh->positions[b], na = mesh->normals[a], nb = mesh->normals[b];
+    Vec3 middle = scale(add(pa, pb), 0.5f);
+    // pulled towards the surface both ends face so edges come out round
+    Vec3 on_a = sub(middle, scale(na, dot(sub(middle, pa), na))),
+         on_b = sub(middle, scale(nb, dot(sub(middle, pb), nb)));
+    mesh->positions[at] = add(scale(middle, 0.35f), scale(add(on_a, on_b), 0.325f));
+    mesh->normals[at] = unit(add(na, nb));
+    mesh->head_weight[at] = (mesh->head_weight[a] + mesh->head_weight[b]) / 2;
+    for (int i = 0; i < UV_SLOTS; i++) mesh->uvs[at][i] = (mesh->uvs[a][i] + mesh->uvs[b][i]) / 2;
+    return at;
+}
+
+typedef struct {
+    int low, high, middle;
+} Edge;
+
+static void split_triangles(Pool *pool, Mesh *mesh, const Part *part, int first_point, int material, int flip)
+{
+    static const int pieces[4][3] = {{0, 3, 5}, {3, 1, 4}, {5, 4, 2}, {3, 4, 5}};
+    int size = 1;
+    while (size < part->triangle_count * 4) size *= 2;
+    Edge *edges = NEW(pool, Edge, size);
+    for (int i = 0; i < part->triangle_count; i++) {
+        const int *t = part->triangles + i * 3;
+        int id[6] = {first_point + t[0], first_point + t[flip ? 2 : 1], first_point + t[flip ? 1 : 2]};
+        for (int k = 0; k < 3; k++) {
+            int a = id[k], b = id[(k + 1) % 3], low = min_int(a, b), high = max_int(a, b);
+            uint32_t hash = low * 73856093u ^ high * 19349663u;
+            hash ^= hash >> 13;
+            Edge *edge = &edges[hash & (size - 1)];
+            while (edge->middle && (edge->low != low || edge->high != high)) edge = &edges[++hash & (size - 1)];
+            if (!edge->middle) *edge = (Edge){low, high, add_midpoint(mesh, a, b)};
+            id[3 + k] = edge->middle;
+        }
+        const float *head = mesh->head_weight;
+        int in_head = fmaxf(head[id[0]], fmaxf(head[id[1]], head[id[2]])) > 0.5f;
+        for (int piece = 0; piece < 4; piece++) {
+            for (int k = 0; k < 3; k++) mesh->triangles[mesh->triangle_count * 3 + k] = id[pieces[piece][k]];
+            mesh->materials_of[mesh->triangle_count++] = material;
+            if (!in_head) continue;
+            for (int k = 0; k < 3; k++) mesh->head_triangles[mesh->head_count * 3 + k] = id[pieces[piece][k]];
+            mesh->head_materials[mesh->head_count++] = material;
+        }
+    }
+}
+
+static int is_omitted(const Actor *actor, const char *material)
+{
+    for (int i = 0; i < actor->omit_count; i++) {
+        if (!strcmp(actor->omit[i], material)) return 1;
+    }
+    return 0;
+}
+
+static void add_model(Mesh *mesh, Costume *c, const Actor *actor, const Model *model, int number)
+{
+    Pool *pool = c->pool;
+    int first_material = mesh->material_count;
+    Material *materials = mesh->materials + first_material;
+    memcpy(materials, model->materials, model->material_count * sizeof(Material));
+    mesh->material_count += model->material_count;
+    aim_eyes(actor, materials, model->material_count);
+
+    const float *p = actor->placement;
+    int mirrored = dot(cross(vec3(p[0], p[4], p[8]), vec3(p[1], p[5], p[9])), vec3(p[2], p[6], p[10])) < 0;
+    Posed posed = pose_bones(pool, actor, model);
+    pick_faces(actor, model, posed.hidden);
+
+    for (int i = 0; i < model->part_count; i++) {
+        const Part *part = &model->parts[i];
+        Material *m = &materials[part->material];
+        if (!is_shown(model, part, posed.hidden) || is_omitted(actor, m->name)) continue;
+        Vec3 move = {0};
+        for (int k = 0; k < actor->paint_count; k++) {
+            const Paint *paint = &actor->paints[k];
+            if (strcmp(paint->material, m->name)) continue;
+            m->painted = 1;
+            memcpy(m->base_colour, paint->colour, sizeof m->base_colour);
+            use_costume_colour(c, m->name, number, m->base_colour);
+            move = vec3(paint->move[0], paint->move[1], paint->move[2]);
+        }
+        prepare_material(c, m, part);
+        const Vec3 *sticker = m->cutout && !m->painted ? find_sticker_normals(pool, model, part, posed.hidden) : 0;
+        int first_point = mesh->point_count;
+        make_room(pool, mesh, part->point_count + part->triangle_count * 3);
+        place_points(mesh, actor, model, &posed, part, sticker, move);
+        split_triangles(pool, mesh, part, first_point, first_material + part->material, (m->cull == 1) != mirrored);
+    }
+}

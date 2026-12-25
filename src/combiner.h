@@ -1,0 +1,209 @@
+#pragma once
+#include "mesh.h"
+
+// the consoles colour mixing done eight pixels at a time
+
+INLINE float8 mix_step(int op, float8 a, float8 b, float8 c, float8 d)
+{
+    int bias = op >> 16 & 3, subtract = op >> 18 & 1, clamps = op >> 19 & 1, gain = op >> 20 & 3;
+    float8 r;
+    if (bias == 3) {
+        r = d + select8(subtract ? abs8(a - b) < splat(0.002f) : a > b, c, splat(0));
+    } else {
+        r = a + (b - a) * c;
+        r = (subtract ? d - r : d + r) + (bias == 1 ? 0.5f : bias == 2 ? -0.5f : 0);
+        r *= gain == 1 ? 2.f : gain == 2 ? 4.f : gain == 3 ? 0.5f : 1.f;
+    }
+    return clamps ? clamp8(r) : min8(max8(r, splat(-4)), splat(4));
+}
+
+static float get_constant(const Material *m, int which, int channel)
+{
+    if (which < 8) return 1 - which / 8.f;
+    if (which < 12) return 0;
+    if (which < 16) return m->constants[(which - 12) * 4 + channel];
+    return m->constants[(which & 3) * 4 + (which - 16) / 4];
+}
+
+static void run_stages(const Material *m, float8 textures[MAX_LAYERS][4], const float8 *light, float8 *out)
+{
+    float8 registers[4][4];
+    for (int i = 0; i < 16; i++) registers[i / 4][i % 4] = splat(m->registers[i]);
+    for (int n = 0; n < m->stage_count; n++) {
+        const Stage *s = &m->stages[n];
+        const int *swizzle = m->swizzle + (s->alpha >> 2 & 3) * 4;
+        int has_texture = s->layer >= 0 && s->layer < m->layer_count;
+        int has_light = s->light_channel < 2 && !m->highlight_only[s->light_channel];
+        float8 texture[4], in[4], colour[3], light_alpha = splat(s->light_channel < 2);
+        for (int i = 0; i < 4; i++) texture[i] = has_texture ? textures[s->layer][swizzle[i]] : splat(1);
+
+        for (int i = 0; i < 3; i++) {
+            for (int j = 0; j < 4; j++) {
+                int from = s->colour >> (12 - 4 * j) & 15;
+                switch (from) {
+                case 8: in[j] = texture[i]; break;
+                case 9: in[j] = texture[3]; break;
+                case 10: in[j] = has_light ? light[i] : splat(0); break;
+                case 11: in[j] = light_alpha; break;
+                case 12: in[j] = splat(1); break;
+                case 13: in[j] = splat(0.5f); break;
+                case 14: in[j] = splat(get_constant(m, s->colour_constant, i)); break;
+                case 15: in[j] = splat(0); break;
+                default: in[j] = registers[from / 2][from % 2 ? 3 : i];
+                }
+            }
+            colour[i] = mix_step(s->colour, in[0], in[1], in[2], in[3]);
+        }
+        for (int j = 0; j < 4; j++) {
+            int from = s->alpha >> (13 - 3 * j) & 7;
+            switch (from) {
+            case 4: in[j] = texture[3]; break;
+            case 5: in[j] = light_alpha; break;
+            case 6: in[j] = splat(get_constant(m, s->alpha_constant, 3)); break;
+            case 7: in[j] = splat(0); break;
+            default: in[j] = registers[from][3];
+            }
+        }
+        float8 alpha = mix_step(s->alpha, in[0], in[1], in[2], in[3]);
+        memcpy(registers[s->colour >> 22 & 3], colour, sizeof colour);
+        registers[s->alpha >> 22 & 3][3] = alpha;
+    }
+    for (int i = 0; i < 4; i++) out[i] = clamp8(registers[0][i]);
+}
+
+static void sample_layers(const Material *m, int count, const float (*uv)[UV_SLOTS], const Vec3x8 *normal,
+                          float8 out[MAX_LAYERS][4])
+{
+    for (int i = 0; i < m->layer_count; i++) {
+        const Layer *l = &m->layers[i];
+        float8 u, v;
+        if (l->projection == 0 || l->projection == 2) {
+            int slot = l->uv_row >= 5 ? (l->uv_row - 5) * 2 & 15 : 0;
+            for (int k = 0; k < 8; k++) {
+                u[k] = uv[k < count ? k : 0][slot];
+                v[k] = uv[k < count ? k : 0][slot + 1];
+            }
+        } else {
+            u = dot8v(*normal, l->axis_x) * 0.5f + 0.5f;
+            v = 0.5f - dot8v(*normal, l->axis_y) * 0.5f;
+        }
+        float8 du = u - 0.5f, dv = v - 0.5f;
+        u = (du * l->turn_cos + dv * l->turn_sin + 0.5f - l->move[0]) * l->scale[0];
+        v = (dv * l->turn_cos - du * l->turn_sin - 0.5f + l->move[1]) * l->scale[1] + 1;
+        memset(out[i], 0, sizeof out[i]);
+        for (int k = 0; k < count; k++) {
+            float got[4];
+            sample(l->texture, l->wrap_u, l->wrap_v, u[k], v[k], stored, stored, got);
+            for (int j = 0; j < 4; j++) out[i][j][k] = got[j];
+        }
+    }
+}
+
+static void drop_reflections(const Material *m, float8 textures[MAX_LAYERS][4])
+{
+    for (int i = 0; i < m->layer_count; i++) {
+        if (m->layers[i].projection != FROM_UV) memset(textures[i], 0, 3 * sizeof(float8));
+    }
+}
+
+static void get_full_light(const Material *m, float8 *light)
+{
+    for (int i = 0; i < 3; i++) light[i] = splat(m->full_light * m->tint[i]);
+}
+
+INLINE Vec3x8 spread(Vec3 v) { return (Vec3x8){splat(v.x), splat(v.y), splat(v.z)}; }
+
+INLINE int passes(int how, float value, float limit)
+{
+    switch (how) {
+    case 0: return 0;
+    case 1: return value < limit;
+    case 2: return value == limit;
+    case 3: return value <= limit;
+    case 4: return value > limit;
+    case 5: return value != limit;
+    case 6: return value >= limit;
+    default: return 1;
+    }
+}
+
+// how much of a pixel a cutout material covers
+static float get_coverage(const Material *m, const Mesh *mesh, const int *t, float b, float c)
+{
+    float a = 1 - b - c, uv[1][UV_SLOTS], alpha;
+    for (int k = 0; k < UV_SLOTS; k++)
+        uv[0][k] = mesh->uvs[t[0]][k] * a + mesh->uvs[t[1]][k] * b + mesh->uvs[t[2]][k] * c;
+    if (m->simple) {
+        const Layer *l = &m->layers[0];
+        float got[4];
+        sample(l->texture, l->wrap_u, l->wrap_v, uv[0][0], uv[0][1], stored, stored, got);
+        alpha = got[3];
+    } else {
+        Vec3 normal =
+            unit(add(add(scale(mesh->normals[t[0]], a), scale(mesh->normals[t[1]], b)), scale(mesh->normals[t[2]], c)));
+        Vec3x8 normals = spread(normal);
+        float8 textures[MAX_LAYERS][4], light[3], got[4];
+        get_full_light(m, light);
+        sample_layers(m, 1, uv, &normals, textures);
+        run_stages(m, textures, light, got);
+        alpha = got[3][0];
+    }
+    // compared in whole steps as the console does
+    int test = m->alpha_test;
+    float whole = (int)(alpha * 255 + 0.5f);
+    int first = passes(test >> 16 & 7, whole, test & 255), second = passes(test >> 19 & 7, whole, test >> 8 & 255),
+        kept;
+    switch (test >> 22 & 3) {
+    case 0: kept = first && second; break;
+    case 1: kept = first || second; break;
+    case 2: kept = first != second; break;
+    default: kept = first == second;
+    }
+    return !kept ? 0 : m->blend ? alpha : 1;
+}
+
+enum { MAX_MEASURED = 256 };
+
+// share of each materials brightness that comes from reflections
+static void measure_reflections(Mesh *mesh, Vec3 towards_camera)
+{
+    float total[MAX_MEASURED] = {0}, reflected[MAX_MEASURED] = {0};
+    int seen[MAX_MEASURED] = {0}, step = max_int(1, mesh->triangle_count / 6000);
+    for (int i = 0; i < mesh->triangle_count; i += step) {
+        int id = mesh->materials_of[i], point = mesh->triangles[i * 3];
+        if (id >= MAX_MEASURED || seen[id] >= 400) continue;
+        const Material *m = &mesh->materials[id];
+        if (!m->reflects || dot(mesh->normals[point], towards_camera) <= 0) continue;
+        float8 textures[MAX_LAYERS][4], with[4], without[4], light[3];
+        for (int k = 0; k < 3; k++) light[k] = splat(m->full_light);
+        Vec3x8 normal = spread(mesh->normals[point]);
+        sample_layers(m, 1, (const float(*)[UV_SLOTS])mesh->uvs[point], &normal, textures);
+        run_stages(m, textures, light, with);
+        drop_reflections(m, textures);
+        run_stages(m, textures, light, without);
+        float full = with[0][0] + with[1][0] + with[2][0];
+        total[id] += full;
+        reflected[id] += fmaxf(0, full - without[0][0] - without[1][0] - without[2][0]);
+        seen[id]++;
+    }
+    for (int i = 0; i < MAX_MEASURED; i++) {
+        if (!seen[i]) continue;
+        float share = clamp01((reflected[i] / fmaxf(total[i], 1e-4f) - 0.12f) / 0.25f);
+        mesh->materials[i].mirror = share * share * (3 - 2 * share);
+    }
+}
+
+static void find_see_through(Mesh *mesh)
+{
+    float sum[MAX_MEASURED] = {0};
+    int seen[MAX_MEASURED] = {0}, step = max_int(1, mesh->triangle_count / 6000);
+    for (int i = 0; i < mesh->triangle_count; i += step) {
+        int id = mesh->materials_of[i];
+        if (id >= MAX_MEASURED || !mesh->materials[id].cutout || seen[id] >= 200) continue;
+        sum[id] += get_coverage(&mesh->materials[id], mesh, mesh->triangles + i * 3, 0.33f, 0.33f);
+        seen[id]++;
+    }
+    for (int i = 0; i < MAX_MEASURED; i++) {
+        if (seen[i]) mesh->materials[i].see_through = mesh->materials[i].additive || sum[i] < 0.5f * seen[i];
+    }
+}

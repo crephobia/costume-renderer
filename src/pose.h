@@ -1,0 +1,154 @@
+#pragma once
+#include "file.h"
+#include "vec3.h"
+
+// see docs/poses.md for what each line of a pose file means
+enum { CSP, BP, STC };
+enum { MAX_ACTORS = 6, MAX_LIGHTS = 4, MAX_FACES = 4 };
+typedef char Name[48];
+
+typedef struct {
+    Vec3 to, colour;
+    float angle, shine;
+    int casts_shadow;
+} Light;
+
+typedef struct {
+    Name name;
+    float turn[9], move[3];
+} PoseBone;
+
+typedef struct {
+    Name material;
+    float colour[3], move[3];
+} Paint;
+
+typedef struct {
+    Name material;
+    int layer;
+    float scale[2], move[2];
+} Look;
+
+typedef struct {
+    Name normal, posed;
+} Face;
+
+typedef struct {
+    float placement[12];
+    Name head_bone;
+    int bone_count, hide_count, omit_count, know_count, paint_count, look_count, face_count, nth;
+    PoseBone bones[256];
+    Name hide[64], omit[32], know[4];
+    Paint paints[8];
+    Look looks[16];
+    Face faces[MAX_FACES];
+} Actor;
+
+typedef struct {
+    int width, height, light_count, actor_count;
+    float camera[12], focal, ambient;
+    float crop[3][4], usual_body[4], usual_head[4];
+    char prop[1024];
+    Light lights[MAX_LIGHTS];
+    Actor actors[MAX_ACTORS];
+} Pose;
+
+static int parse_floats(const char *text, float *out, int count)
+{
+    int i = 0;
+    for (char *end; i < count; i++, text = end) {
+        out[i] = strtof(text, &end);
+        if (end == text) break;
+    }
+    return i;
+}
+
+static void read_actor_line(Actor *actor, const char *key, const char *name, const char *rest)
+{
+    float v[12] = {0};
+    if (!strcmp(key, "head")) {
+        strcpy(actor->head_bone, name);
+    } else if (!strcmp(key, "nth")) {
+        actor->nth = atoi(name);
+    } else if (!strcmp(key, "know") && actor->know_count < 4) {
+        strcpy(actor->know[actor->know_count++], name);
+    } else if (!strcmp(key, "hide") && actor->hide_count < 64) {
+        strcpy(actor->hide[actor->hide_count++], name);
+    } else if (!strcmp(key, "omit") && actor->omit_count < 32) {
+        strcpy(actor->omit[actor->omit_count++], name);
+    } else if (!strcmp(key, "paint") && actor->paint_count < 8) {
+        Paint *paint = &actor->paints[actor->paint_count++];
+        strcpy(paint->material, name);
+        if (parse_floats(rest, v, 6) == 6) {
+            memcpy(paint->colour, v, 12);
+            memcpy(paint->move, v + 3, 12);
+        }
+    } else if (!strcmp(key, "look") && actor->look_count < 16) {
+        if (parse_floats(rest, v, 5) < 5) return;
+        Look *look = &actor->looks[actor->look_count++];
+        strcpy(look->material, name);
+        look->layer = v[0];
+        memcpy(look->scale, v + 1, 8);
+        memcpy(look->move, v + 3, 8);
+    } else if (!strcmp(key, "face") && actor->face_count < MAX_FACES) {
+        Face *face = &actor->faces[actor->face_count];
+        if (sscanf(rest, "%47s", face->posed) < 1) return;
+        strcpy(face->normal, name);
+        actor->face_count++;
+    } else if (!strcmp(key, "bone") && actor->bone_count < 256) {
+        PoseBone *bone = &actor->bones[actor->bone_count++];
+        strcpy(bone->name, name);
+        int got = parse_floats(rest, v, 12);
+        memcpy(bone->turn, v, 36);
+        if (got == 12) memcpy(bone->move, v + 9, 12);
+    }
+}
+
+static int read_pose(const char *path, Pose *pose)
+{
+    FILE *file = open_file(path, "rb");
+    if (!file) return 0;
+    Actor *actor = pose->actors;
+    pose->actor_count = 1;
+    char line[1024], key[32];
+    while (fgets(line, sizeof line, file)) {
+        int key_end = 0, name_end = 0;
+        Name name;
+        float v[13] = {0};
+        if (sscanf(line, "%31s%n", key, &key_end) != 1) continue;
+        const char *values = line + key_end;
+        if (sscanf(values, "%47s%n", name, &name_end) != 1) continue;
+        const char *rest = values + name_end;
+        if (!strcmp(key, "size")) {
+            parse_floats(values, v, 2);
+            pose->width = v[0];
+            pose->height = v[1];
+        } else if (!strcmp(key, "camera")) {
+            parse_floats(values, v, 13);
+            memcpy(pose->camera, v, 48);
+            pose->focal = v[12];
+        } else if (!strcmp(key, "ambient")) {
+            parse_floats(values, &pose->ambient, 1);
+        } else if (!strcmp(key, "light") && pose->light_count < MAX_LIGHTS) {
+            parse_floats(values, v, 9);
+            pose->lights[pose->light_count++] = (Light){{v[0], v[1], v[2]}, {v[3], v[4], v[5]}, v[6], v[7], v[8] > 0};
+        } else if (!strcmp(key, "crop")) {
+            parse_floats(rest, pose->crop[!strcmp(name, "csp") ? CSP : !strcmp(name, "bp") ? BP : STC], 4);
+        } else if (!strcmp(key, "usual")) {
+            parse_floats(rest, !strcmp(name, "head") ? pose->usual_head : pose->usual_body, 4);
+        } else if (!strcmp(key, "prop")) {
+            const char *folder_end = strrchr(path, '/');
+            snprintf(pose->prop, sizeof pose->prop, "%.*s%s", folder_end ? (int)(folder_end + 1 - path) : 0, path,
+                     name);
+        } else if (!strcmp(key, "actor")) {
+            if (pose->actor_count == MAX_ACTORS) break;
+            actor = &pose->actors[pose->actor_count++];
+        } else if (!strcmp(key, "model")) {
+            parse_floats(values, actor->placement, 12);
+        } else {
+            read_actor_line(actor, key, name, rest);
+        }
+    }
+    fclose(file);
+    return pose->width > 0 && pose->light_count > 0;
+}

@@ -1,0 +1,7 @@
+build/
+build.exe/
+render
+render.exe
+*_csp.png
+*_bp.png
+*_stc.png

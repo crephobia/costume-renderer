@@ -1,0 +1,391 @@
+#pragma once
+#include "combiner.h"
+#include "shadow.h"
+
+#define ROUGH4 (ROUGHNESS * ROUGHNESS * ROUGHNESS * ROUGHNESS)
+#define PI 3.14159265f
+
+// how the look was tuned
+#define EDGE_SHINE 1.5f        // extra shine at grazing angles
+#define EDGE_SHINE_DARK 0.5f   // how much of that black surfaces keep
+#define EDGE_SHINE_LIGHTS 0.7f // how much of it comes from the lights
+#define CREASE_DEPTH 0.7f      // how much folds dim the lights in front
+#define RIM_BRIGHTNESS 5.0f    // glow of the light from behind at the outline
+#define RIM_WIDTH 1.8f
+#define RIM_ANGLE 0.15f
+#define SHADOW_LIFT 0.012f     // keeps surfaces from shading themselves
+#define GAME_SHADING 0.6f      // how far mirrors go towards the games own shading
+#define GAME_HAZE (11 / 255.f) // black never gets darker than this in game
+#define SHADOWED_REFLECTION 0.5f
+
+typedef struct {
+    Vec3 right, up, back, eye;
+} View;
+typedef struct {
+    int triangle;
+    float b, c;
+} Hit;
+
+typedef struct {
+    const Pose *pose;
+    const Mesh *mesh;
+    const AreaLight *areas;
+    const int *triangles;
+    View view;
+    int width, height, key_light;
+    float focal;
+    const float *depth, *veil_depth, *outline_distance;
+    float *out, *halo;
+} Scene;
+
+// up to eight pixels of one material
+typedef struct {
+    int count, lanes, x[8], y[8];
+    float uv[8][UV_SLOTS];
+    Vec3x8 shadow_point, normal, view_normal, to_eye;
+    float8 inverse_depth, facing;
+} Surface;
+
+typedef struct {
+    float8 diffuse[3], shine[3], front;
+} Lighting;
+
+INLINE Vec3 blend3(const Vec3 *v, const float *w)
+{
+    return vec3(v[0].x * w[0] + v[1].x * w[1] + v[2].x * w[2], v[0].y * w[0] + v[1].y * w[1] + v[2].y * w[2],
+                v[0].z * w[0] + v[1].z * w[1] + v[2].z * w[2]);
+}
+
+INLINE Vec3x8 unit8(Vec3x8 a)
+{
+    float8 s = 1 / sqrt8(dot8(a, a));
+    return (Vec3x8){a.x * s, a.y * s, a.z * s};
+}
+
+INLINE void gather(const Scene *scene, int uv_slots, int count, const int *x, const int *y, const Hit *const *hits,
+                   Surface *s)
+{
+    const Mesh *mesh = scene->mesh;
+    const float *depth = scene->veil_depth ? scene->veil_depth : scene->depth;
+    s->count = count;
+    s->lanes = (1 << count) - 1;
+    for (int k = 0; k < 8; k++) {
+        int from = k < count ? k : 0;
+        const Hit *hit = hits[from];
+        const int *t = scene->triangles + hit->triangle * 3;
+        const float w[3] = {1 - hit->b - hit->c, hit->b, hit->c};
+        const Vec3 corners[3] = {mesh->positions[t[0]], mesh->positions[t[1]], mesh->positions[t[2]]};
+        const Vec3 normals[3] = {mesh->normals[t[0]], mesh->normals[t[1]], mesh->normals[t[2]]};
+        Vec3 at = blend3(corners, w), normal = unit(blend3(normals, w)), to_eye = sub(scene->view.eye, at);
+        if (dot(normal, to_eye) < 0) {
+            Vec3 flat = cross(sub(corners[1], corners[0]), sub(corners[2], corners[0]));
+            if (dot(flat, to_eye) < 0) flat = scale(flat, -1);
+            if (dot(normal, flat) < 0) normal = scale(normal, -1);
+        }
+        // shadows are read from a rounded surface so flat triangles leave no teeth
+        Vec3 lift = {0};
+        for (int j = 0; j < 3; j++) {
+            float dip = dot(sub(at, corners[j]), normals[j]);
+            if (dip < 0) lift = add(lift, scale(normals[j], -dip * w[j]));
+        }
+        set_lane(&s->shadow_point, k, add(at, lift));
+        set_lane(&s->normal, k, normal);
+        set_lane(&s->to_eye, k, to_eye);
+        s->x[k] = x[from];
+        s->y[k] = y[from];
+        s->inverse_depth[k] = depth[y[from] * scene->width + x[from]];
+        for (int j = 0; k < count && j < uv_slots; j++) {
+            s->uv[k][j] = mesh->uvs[t[0]][j] * w[0] + mesh->uvs[t[1]][j] * w[1] + mesh->uvs[t[2]][j] * w[2];
+        }
+    }
+    s->to_eye = unit8(s->to_eye);
+    s->facing = dot8(s->normal, s->to_eye);
+    s->view_normal = (Vec3x8){dot8v(s->normal, scene->view.right), dot8v(s->normal, scene->view.up),
+                              dot8v(s->normal, scene->view.back)};
+}
+
+INLINE float8 arccos8(float8 x)
+{
+    float8 a = min8(abs8(x), splat(1));
+    float8 r = sqrt8(1 - a) * (1.5707288f + a * (-0.2121144f + a * (0.0742610f - a * 0.0187293f)));
+    return select8(x < splat(0), PI - r, r);
+}
+
+INLINE float8 visible_sky(float8 towards, float8 slope, float8 horizon)
+{
+    float8 c = sqrt8(max8(1 - horizon * horizon, splat(0)));
+    return towards * (1 - horizon * horizon) + slope * (arccos8(horizon) - horizon * c);
+}
+
+// how much sky a point sees past its close neighbours in the picture
+static float8 get_open_sky(const Scene *scene, const Surface *s)
+{
+    const Vec3x8 n = s->view_normal;
+    float8 z = 1 / s->inverse_depth, radius = 0.4f * scene->focal * s->inverse_depth, seen = splat(0), from_x, from_y;
+    for (int k = 0; k < 8; k++) {
+        from_x[k] = s->x[k];
+        from_y[k] = s->y[k];
+    }
+    for (int turn = 0; turn < 4; turn++) {
+        float8 cosine, sine;
+        for (int k = 0; k < 8; k++) {
+            const float *direction = directions[turn * 9 + (s->x[k] * 5 + s->y[k] * 3) % 9];
+            cosine[k] = direction[0];
+            sine[k] = direction[1];
+        }
+        float8 slope = n.x * cosine + n.y * sine;
+        float8 low = select8(n.z > splat(1e-3f), -slope / max8(n.z, splat(1e-3f)), splat(1e3f));
+        float8 start = low / sqrt8(1 + low * low), top = start;
+        for (int step = 1; step <= 6; step++) {
+            float8 r = radius * ((step - 0.5f) * (step - 0.5f) / 36) + 1, x = from_x + cosine * r,
+                   y = from_y - sine * r, found = splat(0);
+            for (int k = 0; k < 8; k++) {
+                int px = (int)x[k], py = (int)y[k];
+                if (!(s->lanes >> k & 1) || px < 0 || py < 0 || px >= scene->width || py >= scene->height) continue;
+                found[k] = scene->depth[py * scene->width + px];
+            }
+            float8 rise = z - 1 / max8(found, splat(1e-6f)), run = r * z / scene->focal,
+                   length = sqrt8(rise * rise + run * run);
+            float8 weight = min8(splat(1), max8(splat(0), 1 - length * 2.5f) * 2);
+            mask8 blocks = found > splat(0) & rise <= splat(0.8f);
+            top = select8(blocks, max8(top, start + (rise / length - start) * weight), top);
+        }
+        float8 full = visible_sky(n.z, slope, start), left = visible_sky(n.z, slope, top);
+        seen += select8((top > start) & (full > splat(1e-4f)), clamp8(left / max8(full, splat(1e-4f))), splat(1));
+    }
+    return seen * 0.25f;
+}
+
+// lit colour without reflections and the part that glows by itself
+static void get_colour(const Material *m, const Surface *s, float8 *colour, float8 *glow)
+{
+    if (m->simple) {
+        const Layer *l = &m->layers[0];
+        for (int k = 0; k < 8; k++) {
+            float got[4];
+            const float *uv = s->uv[k < s->count ? k : 0];
+            sample(l->texture, l->wrap_u, l->wrap_v, uv[0], uv[1], linear, stored, got);
+            for (int j = 0; j < 3; j++) colour[j][k] = got[j];
+        }
+        return;
+    }
+    float8 textures[MAX_LAYERS][4], light[3], lit[4], unlit[4];
+    const float8 dark[3] = {splat(0), splat(0), splat(0)};
+    get_full_light(m, light);
+    for (int j = 0; j < 3 && m->dyed == DYED; j++) {
+        float8 dye = splat(1);
+        for (int k = 0; k < s->count; k++) dye[k] = fminf(1, s->uv[k][DYE_SLOT + j] / m->full_light);
+        light[j] *= dye;
+    }
+    sample_layers(m, s->count, s->uv, &s->normal, textures);
+    drop_reflections(m, textures);
+    run_stages(m, textures, light, lit);
+    if (m->uses_light) run_stages(m, textures, dark, unlit);
+    for (int j = 0; j < 3; j++) {
+        if (m->uses_light) glow[j] = min8(lit[j], unlit[j]);
+        colour[j] = lit[j] - glow[j];
+        for (int k = 0; k < s->count; k++) colour[j][k] = to_linear(colour[j][k]);
+    }
+}
+
+static Lighting light_surface(const Scene *scene, const Surface *s, const float8 *colour, float8 sky)
+{
+    const Pose *pose = scene->pose;
+    const Vec3x8 n = s->normal, eye = s->to_eye;
+    float8 brightest = max8(colour[0], max8(colour[1], colour[2]));
+    float8 base_shine = 0.08f * brightest, towards = max8(s->facing, splat(0.001f)),
+           flattened = max8(splat(0.3f), towards), graze;
+    float8 edge_shine = (EDGE_SHINE_DARK + (1 - EDGE_SHINE_DARK) * min8(splat(1), base_shine * 50)) * EDGE_SHINE;
+    for (int k = 0; k < 8; k++) graze[k] = grazing[(int)(towards[k] < 1 ? towards[k] * 1024 : 1024)];
+    float8 sky_shine = base_shine * (1.04f - 0.572f * ROUGHNESS - 1.04f * graze) +
+                       edge_shine * max8(splat(0), 1.04f * graze + 0.022f * ROUGHNESS - 0.04f);
+
+    // a round surface turns side on at its outline so flat triangles are bent to do the same for light from behind
+    float8 rim;
+    float rim_width = RIM_WIDTH * scene->focal / (pose->focal * pose->width);
+    for (int k = 0; k < 8; k++) rim[k] = expf(-scene->outline_distance[s->y[k] * scene->width + s->x[k]] / rim_width);
+    float8 lean = max8(s->facing, splat(RIM_ANGLE)) * (1 - rim);
+    float8 stretch = sqrt8(max8(splat(0), 1 - lean * lean) / max8(splat(1e-4f), 1 - s->facing * s->facing)),
+           along = lean - s->facing * stretch;
+    Vec3x8 bent = {n.x * stretch + eye.x * along, n.y * stretch + eye.y * along, n.z * stretch + eye.z * along};
+    rim *= RIM_BRIGHTNESS;
+
+    float8 crease = 1 - CREASE_DEPTH * (1 - sky), spread_out = sqrt8(flattened * flattened * (1 - ROUGH4) + ROUGH4);
+    Vec3x8 at = {s->shadow_point.x + n.x * SHADOW_LIFT, s->shadow_point.y + n.y * SHADOW_LIFT,
+                 s->shadow_point.z + n.z * SHADOW_LIFT};
+    Lighting result = {.front = splat(1)};
+    for (int j = 0; j < 3; j++) {
+        result.diffuse[j] = pose->ambient * sky;
+        result.shine[j] = result.diffuse[j] * sky_shine;
+    }
+
+    for (int i = 0; i < pose->light_count; i++) {
+        const Light *light = &pose->lights[i];
+        const AreaLight *area = &scene->areas[i];
+        mask8 reached = dot8v(n, light->to) >= splat(-sinf(light->angle / 2) - 0.02f);
+        int lanes = lane_bits(reached) & s->lanes, undecided = 0,
+            from_behind = light->casts_shadow && dot(light->to, scene->view.back) < 0;
+        if (!lanes) continue;
+
+        // a few samples settle it unless the pixel is on a shadow edge
+        float8 least = splat(1), most = splat(light->casts_shadow ? 0 : 1);
+        for (int k = 0; light->casts_shadow && k < PROBES; k++) {
+            const ShadowMap *map = &area->maps[area->probes[k]];
+            float8 angle = dot8v(n, area->to[area->probes[k]]);
+            mask8 faces = angle > splat(0);
+            float8 reaches = look_up(map, at, 0.008f - 0.006f * angle, lane_bits(faces) & lanes);
+            least = select8(faces, min8(least, reaches), least);
+            most = select8(faces, max8(most, reaches), most);
+        }
+        if (light->casts_shadow) undecided = lane_bits(most - least >= splat(0.01f)) & lanes;
+
+        float8 diffuse = splat(0), shine = splat(0), unblocked = splat(0);
+        for (int k = 0; k < area->count; k++) {
+            const Vec3 to = area->to[k];
+            float8 angle = max8(dot8v(n, to), splat(0)), reaches = most;
+            if (undecided) {
+                float8 exact = look_up(&area->maps[k], at, 0.008f - 0.006f * angle, undecided);
+                for (int lane = 0; lane < 8; lane++) {
+                    if (undecided >> lane & 1) reaches[lane] = exact[lane];
+                }
+            }
+            float8 part = angle * reaches, seen_from = towards;
+            diffuse += part;
+            unblocked += angle;
+            if (light->shine <= 0) continue;
+            if (from_behind) {
+                angle = max8(dot8v(bent, to), splat(0));
+                seen_from = max8(lean, splat(0.001f));
+                part = angle * reaches;
+            }
+            Vec3x8 half = {eye.x + to.x, eye.y + to.y, eye.z + to.z};
+            float8 inverse = 1 / sqrt8(dot8(half, half) + 1e-12f), peak = (angle + seen_from) * inverse,
+                   tilt = max8(splat(0), dot8(eye, half) * inverse);
+            float8 spot = peak * peak * (ROUGH4 - 1) + 1,
+                   hidden = angle * spread_out + flattened * sqrt8(angle * angle * (1 - ROUGH4) + ROUGH4);
+            float8 away = min8(splat(0.75f), 1 - tilt), away2 = away * away, away5 = away2 * away2 * away;
+            shine += (ROUGH4 / PI * 0.5f) / (spot * spot * max8(hidden, splat(1e-4f))) *
+                     (base_shine * (1 - away5) + edge_shine * EDGE_SHINE_LIGHTS * away5) * part;
+        }
+        if (from_behind) {
+            // light that only squeezes through a gap should stay faint
+            float8 share = clamp8(diffuse / max8(unblocked, splat(1e-3f)));
+            share *= share;
+            diffuse *= share;
+            shine *= share;
+        } else {
+            diffuse *= crease;
+            shine *= crease;
+        }
+        if (i == scene->key_light) {
+            result.front =
+                1 - SHADOWED_REFLECTION * clamp8((unblocked - diffuse) / max8(unblocked, splat(0.4f * area->count)));
+        }
+        diffuse = select8(reached, diffuse * (1 / (PI * area->count)), splat(0));
+        shine = select8(reached, shine * (light->shine / area->count), splat(0));
+
+        // shine from behind rolls off instead of clipping to white and sooner on dark surfaces
+        float8 limit = 0.012f + 0.4f * brightest + rim;
+        const float strength[3] = {light->colour.x, light->colour.y, light->colour.z};
+        for (int j = 0; j < 3; j++) {
+            float8 added = strength[j] * shine;
+            result.diffuse[j] += strength[j] * diffuse;
+            result.shine[j] += from_behind ? added / (1 + added / limit) : added;
+        }
+    }
+    return result;
+}
+
+// the games own shading with and without reflections
+static void shade_like_game(const Scene *scene, const Material *m, const Surface *s, float8 sky, float8 front,
+                            float8 *with, float8 *without)
+{
+    static const struct {
+        Vec3 to;
+        float colour[3];
+    } lights[2] = {
+        {{-0.16f, -23.3f, 19.8f}, {76, 44, 21}},
+        {{9.92f, 16.23f, 21.3f}, {166, 166, 144}},
+    };
+    static const float ambient[3] = {67 / 255.f, 75 / 255.f, 110 / 255.f};
+    float8 light[3], textures[MAX_LAYERS][4];
+    for (int j = 0; j < 3; j++) light[j] = ambient[j] * sky;
+    for (int i = 0; i < 2; i++) {
+        float8 angle = max8(splat(0), dot8v(s->view_normal, unit(lights[i].to))) * front;
+        for (int j = 0; j < 3; j++) light[j] += angle * (lights[i].colour[j] / 255);
+    }
+    for (int j = 0; j < 3; j++) light[j] = m->shaded ? clamp8(light[j]) * m->base_colour[j] : splat(m->base_colour[j]);
+    sample_layers(m, s->count, s->uv, &s->normal, textures);
+    run_stages(m, textures, light, with);
+    drop_reflections(m, textures);
+    run_stages(m, textures, light, without);
+}
+
+// linear light to the pictures final brightness
+static void tone_map(const float *in, float *out)
+{
+    float top = fmaxf(in[0], fmaxf(in[1], in[2])), gain = 0;
+    if (top >= 0.06f && top < 1) {
+        float at = top * 1024;
+        int i = (int)at;
+        gain = contrast[i] + (contrast[i + 1] - contrast[i]) * (at - i);
+    } else if (top > 0) {
+        gain = 2 * powf(top, -0.1f);
+    }
+    for (int j = 0; j < 3; j++) out[j] = srgb[(int)(fminf(1, in[j] * gain) * 4096 + 0.5f)];
+}
+
+static void shade(const Scene *scene, const Material *m, int count, const int *x, const int *y, const Hit *const *hits)
+{
+    if (m->painted) {
+        for (int k = 0; k < count; k++) {
+            float *out = scene->out + (y[k] * scene->width + x[k]) * 4;
+            for (int j = 0; j < 3; j++) {
+                float v = fmaxf(0, m->base_colour[j]);
+                out[j] = srgb[(int)(fminf(1, v > 0 ? v * 2 * powf(v, -0.1f) : 0) * 4096)];
+            }
+            out[3] = 1;
+        }
+        return;
+    }
+    Surface s;
+    gather(scene, m->simple ? 2 : UV_SLOTS, count, x, y, hits, &s);
+    float8 colour[3], glow[3] = {splat(0), splat(0), splat(0)}, total[3], with[4], without[4];
+    get_colour(m, &s, colour, glow);
+    float8 sky = get_open_sky(scene, &s);
+    Lighting light = light_surface(scene, &s, colour, sky);
+    for (int j = 0; j < 3; j++) total[j] = colour[j] * light.diffuse[j] + light.shine[j];
+    if (m->reflects || (!m->shaded && !m->simple)) shade_like_game(scene, m, &s, sky, light.front, with, without);
+
+    for (int k = 0; k < count; k++) {
+        int at = y[k] * scene->width + x[k];
+        float *out = scene->out + at * 4, in[3] = {total[0][k], total[1][k], total[2][k]};
+        tone_map(in, out);
+        out[3] = 1;
+        for (int j = 0; j < 3; j++) {
+            if (m->shaded) {
+                out[j] = fminf(1, out[j] + glow[j][k]);
+            } else if (m->simple) {
+                out[j] = fminf(1, srgb[(int)(fminf(1, colour[j][k]) * 4096 + 0.5f)] *
+                                      fminf(1, m->base_colour[j] / m->full_light));
+            } else {
+                out[j] = fminf(1, without[j][k]);
+            }
+        }
+        if (!m->reflects) continue;
+
+        // the scene already has a rim light so faint shine should not stack on it
+        float rim = (light.shine[0][k] + light.shine[1][k] + light.shine[2][k]) / fmaxf(1e-4f, in[0] + in[1] + in[2]);
+        float room = 1 - (1 - m->mirror) * fminf(1, rim * 1.5f), added = 0, full = 0;
+        for (int j = 0; j < 3; j++) {
+            float extra = with[j][k] - without[j][k], v = out[j];
+            v += (without[j][k] - v) * GAME_SHADING * m->mirror;
+            v = clamp01(v + extra * room * (1 - v * (1 - m->mirror)));
+            v += GAME_HAZE * m->mirror * (1 - v);
+            out[j] = v;
+            added += extra;
+            full += v;
+        }
+        if (m->halo && scene->halo) scene->halo[at] = full > 0 ? clamp01(added / full * 3) : 0;
+    }
+}
