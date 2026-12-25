@@ -5,6 +5,7 @@
 #include <string.h>
 #ifdef _WIN32
 #include <windows.h>
+#include <io.h>
 #include <shellapi.h>
 #else
 #include <sys/stat.h>
@@ -99,7 +100,10 @@ static int count_cores(void)
 static void wait_if_own_window(void)
 {
     DWORD process;
-    if (GetConsoleProcessList(&process, 1) != 1) return;
+    STARTUPINFOW start;
+    GetStartupInfoW(&start);
+    int is_hidden = !GetConsoleWindow() || (start.dwFlags & STARTF_USESHOWWINDOW && start.wShowWindow == SW_HIDE);
+    if (is_hidden || !_isatty(0) || !_isatty(1) || GetConsoleProcessList(&process, 1) != 1) return;
     puts("press enter to close");
     getchar();
 }
