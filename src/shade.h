@@ -10,7 +10,8 @@
 #define EDGE_SHINE_DARK 0.5f   // how much of that black surfaces keep
 #define EDGE_SHINE_LIGHTS 0.7f // how much of it comes from the lights
 #define CREASE_DEPTH 0.7f      // how much folds dim the lights in front
-#define RIM_BRIGHTNESS 5.0f    // glow of the light from behind at the outline
+#define RIM_BOOST 5.0f         // lifts weak light from behind at the outline
+#define RIM_LIMIT 0.5f         // and stops strong light there from turning white
 #define RIM_WIDTH 1.8f
 #define RIM_ANGLE 0.15f
 #define SHADOW_LIFT 0.012f     // keeps surfaces from shading themselves
@@ -194,6 +195,15 @@ static void get_colour(const Material *m, const Surface *s, float8 *colour, floa
     }
 }
 
+// thin parts like hair have another edge close by and would turn white all over
+static float get_thickness(const Scene *scene, const Surface *s, int k, float step)
+{
+    float x = s->view_normal.x[k], y = s->view_normal.y[k], scale = step / (sqrtf(x * x + y * y) + 1e-6f);
+    int px = s->x[k] - (int)(x * scale), py = s->y[k] + (int)(y * scale);
+    if (px < 0 || py < 0 || px >= scene->width || py >= scene->height) return 0;
+    return clamp01((scene->outline_distance[py * scene->width + px] / step - 0.35f) / 0.4f);
+}
+
 static Lighting light_surface(const Scene *scene, const Surface *s, const float8 *colour, float8 sky)
 {
     const Pose *pose = scene->pose;
@@ -209,15 +219,17 @@ static Lighting light_surface(const Scene *scene, const Surface *s, const float8
                        edge_shine * upwards * max8(splat(0), 1.04f * graze + 0.022f * ROUGHNESS - 0.04f);
 
     // a round surface turns side on at its outline so flat triangles are bent to do the same for light from behind
-    float8 rim;
+    float8 rim, thick = splat(1);
     float rim_width = RIM_WIDTH * scene->focal / (pose->focal * pose->width);
-    for (int k = 0; k < 8; k++) rim[k] = expf(-scene->outline_distance[s->y[k] * scene->width + s->x[k]] / rim_width);
+    for (int k = 0; k < 8; k++) {
+        rim[k] = expf(-scene->outline_distance[s->y[k] * scene->width + s->x[k]] / rim_width);
+        if (rim[k] > 0.02f) thick[k] = get_thickness(scene, s, k, rim_width * 5);
+    }
     float8 lean = max8(s->facing, splat(RIM_ANGLE)) * (1 - rim);
     float8 stretch = sqrt8(max8(splat(0), 1 - lean * lean) / max8(splat(1e-4f), 1 - s->facing * s->facing)),
            along = lean - s->facing * stretch;
     Vec3x8 bent = {n.x * stretch + eye.x * along, n.y * stretch + eye.y * along, n.z * stretch + eye.z * along};
-    float8 outline = rim;
-    rim *= RIM_BRIGHTNESS;
+    float8 boost = (1 + RIM_BOOST * rim * thick * (1 - towards) * (1 - towards)) * (1 - rim * (1 - thick));
 
     float8 crease = 1 - CREASE_DEPTH * (1 - sky), spread_out = sqrt8(flattened * flattened * (1 - ROUGH4) + ROUGH4);
     Vec3x8 at = {s->shadow_point.x + n.x * SHADOW_LIFT, s->shadow_point.y + n.y * SHADOW_LIFT,
@@ -296,13 +308,13 @@ static Lighting light_surface(const Scene *scene, const Surface *s, const float8
         shine = select8(reached, shine * (light->shine / area->count), splat(0));
 
         // shine from behind rolls off instead of clipping to white and sooner on dark surfaces
-        float8 limit = 0.05f + 0.7f * brightest + rim;
+        float8 limit = 0.05f + 0.7f * brightest + RIM_LIMIT * rim;
         const float strength[3] = {light->colour.x, light->colour.y, light->colour.z};
         for (int j = 0; j < 3; j++) {
             float8 added = strength[j] * shine;
             if (from_behind) {
-                added *= 1 + rim;
-                added *= (tint[j] + (1 - tint[j]) * outline) / (1 + added / limit);
+                added *= boost;
+                added *= (tint[j] + (1 - tint[j]) * rim) / (1 + added / limit);
             } else {
                 added *= FRONT_SHINE;
             }
