@@ -2,6 +2,8 @@
 
 Renders the CSP, battle portrait and stock icon for a Brawl or Project+ costume straight from its .pac. It uses poses and lighting from CSProject.
 
+![Six Project+ costumes, each with its CSP, battle portrait and stock icon](docs/examples.png)
+
 ## Usage
 
 Drag your .pac files onto `render.exe`. The images get saved next to each .pac, so `FitMario05.pac` gives you:
