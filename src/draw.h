@@ -238,15 +238,27 @@ static void draw_veils(Pool *pool, Scene *scene, const short *materials, Veil *v
     }
 }
 
-static const int *without_see_through(Pool *pool, const Mesh *mesh, const int *triangles, const short *materials,
+// soft fur sheets let light through and hard edged ones only where they are clear
+static int casts_shadow(const Mesh *mesh, const Material *m, const int *triangle)
+{
+    static const float spots[4][2] = {{0.33f, 0.33f}, {0.1f, 0.1f}, {0.8f, 0.1f}, {0.1f, 0.8f}};
+    if (m->see_through) return 0;
+    if (!m->cutout) return 1;
+    float covered = 0;
+    for (int i = 0; i < 4; i++) covered += get_coverage(m, mesh, triangle, spots[i][0], spots[i][1]);
+    return covered >= (m->blend ? 3.8f : 1);
+}
+
+static const int *find_shadow_casters(Pool *pool, const Mesh *mesh, const int *triangles, const short *materials,
                                       int *count)
 {
-    int *solid = NEW(pool, int, *count * 3), kept = 0;
+    int *casters = NEW(pool, int, *count * 3), kept = 0;
     for (int i = 0; i < *count; i++) {
-        if (!mesh->materials[materials[i]].see_through) memcpy(solid + kept++ * 3, triangles + i * 3, 12);
+        const int *triangle = triangles + i * 3;
+        if (casts_shadow(mesh, &mesh->materials[materials[i]], triangle)) memcpy(casters + kept++ * 3, triangle, 12);
     }
     *count = kept;
-    return solid;
+    return casters;
 }
 
 static Picture draw(Pool *pool, const Mesh *mesh, const Pose *pose, int head_only, Box box, float zoom, int shadow_size)
@@ -260,7 +272,7 @@ static Picture draw(Pool *pool, const Mesh *mesh, const Pose *pose, int head_onl
         if (mesh->materials[materials[i]].halo) picture.halo = NEW(pool, float, width *height);
     }
 
-    const int *solid = without_see_through(pool, mesh, triangles, materials, &casters);
+    const int *shadow_casters = find_shadow_casters(pool, mesh, triangles, materials, &casters);
     float *depth = NEW(pool, float, width *height);
     Hit *hits = NEW_RAW(pool, Hit, width * height);
     Scene scene = {
@@ -268,7 +280,7 @@ static Picture draw(Pool *pool, const Mesh *mesh, const Pose *pose, int head_onl
         .mesh = mesh,
         .triangles = triangles,
         .view = get_view(pose),
-        .areas = make_area_lights(pool, pose, mesh, solid, casters, shadow_size),
+        .areas = make_area_lights(pool, pose, mesh, shadow_casters, casters, shadow_size),
         .width = width,
         .height = height,
         .focal = pose->focal * pose->width * zoom,
