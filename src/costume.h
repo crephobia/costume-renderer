@@ -147,6 +147,7 @@ static Model *read_prop(Pool *pool, const char *path)
             .simple = 1,
             .uses_light = 1,
             .shaded = 1,
+            .hides_later = 1,
             .full_light = 1,
             .alpha_test = 0x3f0000,
             .base_colour = {1, 1, 1},

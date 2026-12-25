@@ -139,6 +139,7 @@ static const char *render(Pool *pool, const char *path, const char *poses, const
         if (models[i]) add_model(&mesh, costume, &pose->actors[i], models[i], number);
     }
     if (!mesh.triangle_count) return "nothing to draw in it";
+    close_seams(pool, &mesh);
     Rect body = get_bounds(&mesh, pose, 0), head = mesh.head_count ? get_bounds(&mesh, pose, 1) : body;
     if (prop) {
         Actor *still = NEW(pool, Actor, 1);

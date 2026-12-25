@@ -3,7 +3,12 @@
 #include "tables.h"
 
 typedef struct {
-    int material_count, point_count, point_capacity, triangle_count, head_count;
+    int low, high, middle;
+} Edge;
+
+typedef struct {
+    int material_count, point_count, point_capacity, triangle_count, head_count, edge_count, edge_capacity;
+    Edge *edges;
     Vec3 *positions, *normals;
     float *head_weight;
     float (*uvs)[UV_SLOTS];
@@ -280,10 +285,6 @@ static int add_midpoint(Mesh *mesh, int a, int b)
     return at;
 }
 
-typedef struct {
-    int low, high, middle;
-} Edge;
-
 static void split_triangles(Pool *pool, Mesh *mesh, const Part *part, int first_point, int material, int flip)
 {
     static const int pieces[4][3] = {{0, 3, 5}, {3, 1, 4}, {5, 4, 2}, {3, 4, 5}};
@@ -299,7 +300,11 @@ static void split_triangles(Pool *pool, Mesh *mesh, const Part *part, int first_
             hash ^= hash >> 13;
             Edge *edge = &edges[hash & (size - 1)];
             while (edge->middle && (edge->low != low || edge->high != high)) edge = &edges[++hash & (size - 1)];
-            if (!edge->middle) *edge = (Edge){low, high, add_midpoint(mesh, a, b)};
+            if (!edge->middle) {
+                *edge = (Edge){low, high, add_midpoint(mesh, a, b)};
+                mesh->edges = pool_grow(pool, mesh->edges, &mesh->edge_capacity, mesh->edge_count + 1, sizeof(Edge));
+                mesh->edges[mesh->edge_count++] = *edge;
+            }
             id[3 + k] = edge->middle;
         }
         const float *head = mesh->head_weight;
@@ -311,6 +316,49 @@ static void split_triangles(Pool *pool, Mesh *mesh, const Part *part, int first_
             for (int k = 0; k < 3; k++) mesh->head_triangles[mesh->head_count * 3 + k] = id[pieces[piece][k]];
             mesh->head_materials[mesh->head_count++] = material;
         }
+    }
+}
+
+static uint32_t hash_position(Vec3 p)
+{
+    return (int)lrintf(p.x * 500) * 73856093u ^ (int)lrintf(p.y * 500) * 19349663u ^ (int)lrintf(p.z * 500) * 83492791u;
+}
+
+static int is_same_place(Vec3 a, Vec3 b)
+{
+    return fabsf(a.x - b.x) < 1e-3f && fabsf(a.y - b.y) < 1e-3f && fabsf(a.z - b.z) < 1e-3f;
+}
+
+// where two halves of a model meet each side curves its own way so the new points are brought back together
+static void close_seams(Pool *pool, Mesh *mesh)
+{
+    typedef struct {
+        Vec3 a, b, sum;
+        int count;
+    } Seam;
+    int size = 1;
+    while (size < mesh->edge_count * 2) size *= 2;
+    Seam *seams = NEW(pool, Seam, size);
+    int *seam_of = NEW(pool, int, mesh->edge_count + 1);
+    for (int i = 0; i < mesh->edge_count; i++) {
+        Vec3 a = mesh->positions[mesh->edges[i].low], b = mesh->positions[mesh->edges[i].high];
+        uint32_t at = hash_position(a) + hash_position(b);
+        at ^= at >> 15;
+        for (;; at++) {
+            Seam *seam = &seams[at &= size - 1];
+            int same = (is_same_place(seam->a, a) && is_same_place(seam->b, b)) ||
+                       (is_same_place(seam->a, b) && is_same_place(seam->b, a));
+            if (seam->count && !same) continue;
+            if (!seam->count) *seam = (Seam){.a = a, .b = b};
+            seam->sum = add(seam->sum, mesh->positions[mesh->edges[i].middle]);
+            seam->count++;
+            break;
+        }
+        seam_of[i] = at;
+    }
+    for (int i = 0; i < mesh->edge_count; i++) {
+        const Seam *seam = &seams[seam_of[i]];
+        mesh->positions[mesh->edges[i].middle] = scale(seam->sum, 1.f / seam->count);
     }
 }
 

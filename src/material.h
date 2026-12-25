@@ -23,6 +23,7 @@ typedef struct {
 typedef struct {
     const char *name;
     int cull, alpha_test, blend, additive;
+    int draw_order, hides_later; // see through materials are drawn in order and only some block what comes after
     int layer_count, stage_count;
     int simple;         // just one lit texture
     int uses_light;     // the stages mix in light
@@ -88,6 +89,7 @@ static void read_display_list(Bytes b, int at, Material *m)
         } else if (command == 0x61) {
             int id = read_u8(b, at + 1), value = read_s32(b, at + 1) & 0xffffff;
             if (id == 0xf3) m->alpha_test = value;
+            if (id == 0x40) m->hides_later = value >> 4 & 1;
             if (id >= 0xe0 && id < 0xe8) read_register(m, id, value);
             if (id == 0x41) {
                 m->blend = value & 1;
@@ -166,6 +168,7 @@ static void read_material(Bytes b, int at, int version, const char *name, Materi
     m->cull = read_s32(b, at + 0x18);
     m->alpha_test = 0x3f0000;
     m->full_light = 1;
+    m->hides_later = 1;
     m->shaded = source >> 1 & 1;
     m->dyed = source & 1 ? MAYBE_DYED : NOT_DYED;
     for (int i = 0; i < 2; i++) m->highlight_only[i] = (read_s32(b, channel + 20 * i + 12) & 0x600) == 0x200;

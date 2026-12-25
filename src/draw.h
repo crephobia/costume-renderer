@@ -54,10 +54,24 @@ static Projected project(Pool *pool, const Scene *scene, Box box, float zoom)
     return p;
 }
 
-static void keep_veil(Veil *veils, Veil veil)
+// something further away still ends up on top when it is drawn later and nothing blocks it
+static int is_drawn_over(const Material *behind, const Material *front)
+{
+    return behind->draw_order > front->draw_order && !behind->hides_later && !front->hides_later;
+}
+
+static int is_on_top(const Mesh *mesh, const short *materials, const Veil *a, const Veil *b)
+{
+    if (!b->inverse_depth) return 1;
+    const Material *of_a = &mesh->materials[materials[a->triangle]], *of_b = &mesh->materials[materials[b->triangle]];
+    if (a->inverse_depth <= b->inverse_depth) return is_drawn_over(of_a, of_b);
+    return !is_drawn_over(of_b, of_a);
+}
+
+static void keep_veil(const Mesh *mesh, const short *materials, Veil *veils, Veil veil)
 {
     for (int i = 0; i < MAX_VEILS; i++) {
-        if (veil.inverse_depth <= veils[i].inverse_depth) continue;
+        if (!veil.inverse_depth || !is_on_top(mesh, materials, &veil, &veils[i])) continue;
         Veil old = veils[i];
         veils[i] = veil;
         veil = old;
@@ -107,7 +121,7 @@ static Veil *find_surfaces(Pool *pool, const Scene *scene, const Projected *p, c
                     if (alpha < 0.02f) continue;
                     if (alpha < 0.97f || m->additive) {
                         if (!veils) veils = NEW(pool, Veil, width * height * MAX_VEILS);
-                        keep_veil(veils + at * MAX_VEILS, (Veil){q, b, c, alpha, n});
+                        keep_veil(mesh, materials, veils + at * MAX_VEILS, (Veil){q, b, c, alpha, n});
                         continue;
                     }
                 }
@@ -182,8 +196,22 @@ static void shade_row(const Scene *scene, const short *materials, const Hit *hit
     if (count) shade(scene, &scene->mesh->materials[current], count, xs, ys, run);
 }
 
-static void draw_veils(Pool *pool, Scene *scene, const short *materials, const Veil *veils, Hit *hits)
+static void drop_covered_veils(const Scene *scene, const short *materials, Veil *veils, const Hit *hits)
 {
+    const Material *all = scene->mesh->materials;
+    for (int at = 0; at < scene->width * scene->height; at++) {
+        if (scene->depth[at] <= 0) continue;
+        const Material *solid = &all[materials[hits[at].triangle]];
+        for (int i = 0; i < MAX_VEILS; i++) {
+            Veil *veil = &veils[at * MAX_VEILS + i];
+            if (veil->inverse_depth && is_drawn_over(solid, &all[materials[veil->triangle]])) veil->inverse_depth = 0;
+        }
+    }
+}
+
+static void draw_veils(Pool *pool, Scene *scene, const short *materials, Veil *veils, Hit *hits)
+{
+    drop_covered_veils(scene, materials, veils, hits);
     int width = scene->width, height = scene->height;
     float *out = scene->out, *sheet = NEW_RAW(pool, float, width *height * 4),
           *shown = NEW_RAW(pool, float, width *height);

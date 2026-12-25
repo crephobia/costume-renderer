@@ -286,6 +286,7 @@ static void read_draw_lists(Pool *pool, Bytes b, int lists, int objects, Model *
                     part->name = group_entry(b, objects, object, &at);
                     part->material = material;
                     part->bone = read_u16(b, p + 5);
+                    m->materials[material].draw_order = read_u8(b, p + 7);
                     read_part(pool, b, at, part, arrays);
                     m->triangle_count += part->triangle_count;
                 }
