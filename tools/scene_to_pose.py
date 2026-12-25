@@ -218,7 +218,7 @@ def main():
     if not groups:
         sys.exit("no posed model in this scene")
     known = read_model_lines(options.like) if options.like else []
-    for armature in list(groups)[len(known) or None :]:
+    for armature in list(groups)[len(known) :] if known else []:
         print(f"skipped {armature.name} because {options.like} has no model for it")
         del groups[armature]
 
