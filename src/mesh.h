@@ -358,10 +358,13 @@ static int add_midpoint(Mesh *mesh, int a, int b)
     int at = mesh->point_count++;
     Vec3 pa = mesh->positions[a], pb = mesh->positions[b], na = mesh->normals[a], nb = mesh->normals[b];
     Vec3 middle = scale(add(pa, pb), 0.5f);
-    // pulled towards the surface both ends face so edges come out round
-    Vec3 on_a = sub(middle, scale(na, dot(sub(middle, pa), na))),
-         on_b = sub(middle, scale(nb, dot(sub(middle, pb), nb)));
-    mesh->positions[at] = add(scale(middle, 0.35f), scale(add(on_a, on_b), 0.325f));
+    // a real curve leans gently and as much at both ends while straight sides lean where they meet a corner
+    float rise_a = dot(sub(middle, pa), na), rise_b = dot(sub(middle, pb), nb), rise = 0;
+    if (rise_a * rise_b > 0) rise = fabsf(rise_a) < fabsf(rise_b) ? rise_a : rise_b;
+    Vec3 half = sub(middle, pa);
+    float lean = fabsf(rise) / fmaxf(sqrtf(dot(half, half)), 1e-6f);
+    rise *= 0.25f * clamp01((0.5f - lean) / 0.12f);
+    mesh->positions[at] = sub(middle, scale(add(na, nb), rise));
     mesh->normals[at] = unit(add(na, nb));
     mesh->head_weight[at] = (mesh->head_weight[a] + mesh->head_weight[b]) / 2;
     mesh->loose_weight[at] = (mesh->loose_weight[a] + mesh->loose_weight[b]) / 2;
