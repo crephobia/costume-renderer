@@ -17,6 +17,9 @@
 #define GAME_SHADING 0.6f      // how far mirrors go towards the games own shading
 #define GAME_HAZE (11 / 255.f) // black never gets darker than this in game
 #define SHADOWED_REFLECTION 0.5f
+#define SHINE_TINT 0.5f       // how much shine picks up the colour of the surface
+#define BRIGHT_START 0.6f     // where bright colours begin to ease off
+#define BRIGHT_COLOUR 0.5f    // how much colour they keep instead of burning out to white
 #define FAINT_REFLECTION 0.4f // how much is kept on parts that are not mirrors
 
 typedef struct {
@@ -217,9 +220,11 @@ static Lighting light_surface(const Scene *scene, const Surface *s, const float8
     Vec3x8 at = {s->shadow_point.x + n.x * SHADOW_LIFT, s->shadow_point.y + n.y * SHADOW_LIFT,
                  s->shadow_point.z + n.z * SHADOW_LIFT};
     Lighting result = {.front = splat(1)};
+    float8 tint[3];
     for (int j = 0; j < 3; j++) {
+        tint[j] = 1 - SHINE_TINT + SHINE_TINT * colour[j] / (brightest + 0.002f);
         result.diffuse[j] = pose->ambient * sky;
-        result.shine[j] = result.diffuse[j] * sky_shine;
+        result.shine[j] = result.diffuse[j] * sky_shine * tint[j];
     }
 
     for (int i = 0; i < pose->light_count; i++) {
@@ -293,7 +298,7 @@ static Lighting light_surface(const Scene *scene, const Surface *s, const float8
         for (int j = 0; j < 3; j++) {
             float8 added = strength[j] * shine;
             result.diffuse[j] += strength[j] * diffuse;
-            result.shine[j] += from_behind ? added / (1 + added / limit) : added;
+            result.shine[j] += tint[j] * (from_behind ? added / (1 + added / limit) : added);
         }
     }
     return result;
@@ -335,7 +340,12 @@ static void tone_map(const float *in, float *out)
     } else if (top > 0) {
         gain = 2 * powf(top, -0.1f);
     }
-    for (int j = 0; j < 3; j++) out[j] = srgb[(int)(fminf(1, in[j] * gain) * 4096 + 0.5f)];
+    float peak = top * gain, room = 1 - BRIGHT_START, eased = 1;
+    if (peak > BRIGHT_START) eased = (BRIGHT_START + room * (1 - expf((BRIGHT_START - peak) / room))) / peak;
+    for (int j = 0; j < 3; j++) {
+        float full = in[j] * gain, burnt = fminf(1, full);
+        out[j] = srgb[(int)((burnt + (full * eased - burnt) * BRIGHT_COLOUR) * 4096 + 0.5f)];
+    }
 }
 
 static void shade(const Scene *scene, const Material *m, int count, const int *x, const int *y, const Hit *const *hits)
