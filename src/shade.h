@@ -344,6 +344,10 @@ static void shade_like_game(const Scene *scene, const Material *m, const Surface
         for (int j = 0; j < 3; j++) light[j] += angle * (lights[i].colour[j] / 255);
     }
     for (int j = 0; j < 3; j++) light[j] = m->shaded ? clamp8(light[j]) * m->base_colour[j] : splat(m->base_colour[j]);
+    // parts that ignore lights are as bright as they are painted
+    for (int j = 0; j < 3 && !m->shaded && m->dyed != NOT_DYED; j++) {
+        for (int k = 0; k < s->count; k++) light[j][k] = s->uv[k][DYE_SLOT + j];
+    }
     sample_layers(m, s->count, s->uv, &s->normal, textures);
     run_stages(m, textures, light, with);
     drop_reflections(m, textures);
