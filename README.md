@@ -1,6 +1,6 @@
 # Costume Renderer
 
-Renders the CSP, battle portrait and stock icon for a Brawl or Project+ costume straight from its .pac. It uses the poses and lighting from CSProject, but doesn't need Blender.
+Renders the CSP, battle portrait and stock icon for a Brawl or Project+ costume straight from its .pac. It uses poses and lighting from CSProject.
 
 ## Usage
 
