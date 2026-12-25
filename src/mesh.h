@@ -9,8 +9,8 @@ typedef struct {
 typedef struct {
     int material_count, point_count, point_capacity, triangle_count, head_count, edge_count, edge_capacity;
     Edge *edges;
-    Vec3 *positions, *normals;
-    float *head_weight;
+    Vec3 *positions, *normals, *starts;
+    float *head_weight, *loose_weight;
     float (*uvs)[UV_SLOTS];
     int *triangles, *head_triangles;
     short *materials_of, *head_materials;
@@ -36,6 +36,8 @@ static void make_room(Pool *pool, Mesh *mesh, int extra)
     GROW(mesh->positions);
     GROW(mesh->normals);
     GROW(mesh->head_weight);
+    GROW(mesh->starts);
+    GROW(mesh->loose_weight);
     GROW(mesh->uvs);
 #undef GROW
     mesh->point_capacity = capacity;
@@ -45,7 +47,7 @@ typedef float Matrix[12];
 
 typedef struct {
     Matrix *bones;
-    uint8_t *in_head, *hidden;
+    uint8_t *in_head, *hidden, *loose;
 } Posed;
 
 // parts are hidden by bone number or name
@@ -59,10 +61,19 @@ static int is_hidden(const Actor *actor, const Bone *bone)
     return 0;
 }
 
+static int is_loose(const Actor *actor, const char *bone)
+{
+    for (int i = 0; i < actor->loose_count; i++) {
+        if (!strcmp(actor->loose[i], bone)) return 1;
+    }
+    return 0;
+}
+
 static Posed pose_bones(Pool *pool, const Actor *actor, const Model *model)
 {
     int count = model->bone_count + 1;
-    Posed posed = {NEW(pool, Matrix, count), NEW(pool, uint8_t, count), NEW(pool, uint8_t, count)};
+    Posed posed = {NEW(pool, Matrix, count), NEW(pool, uint8_t, count), NEW(pool, uint8_t, count),
+                   NEW(pool, uint8_t, count)};
     for (int i = 0; i < model->bone_count; i++) {
         const Bone *bone = &model->bones[i];
         const float *parent = bone->parent >= 0 ? posed.bones[bone->parent] : 0;
@@ -83,6 +94,7 @@ static Posed pose_bones(Pool *pool, const Actor *actor, const Model *model)
         m[7] = origin.y;
         m[11] = origin.z;
         posed.hidden[i] = is_hidden(actor, bone) || (parent && posed.hidden[bone->parent]);
+        posed.loose[i] = is_loose(actor, bone->name) || (parent && posed.loose[bone->parent]);
     }
     return posed;
 }
@@ -133,14 +145,6 @@ static int is_shown(const Model *model, const Part *part, const uint8_t *hidden)
     return part->bone >= model->bone_count || (model->bones[part->bone].visible && !hidden[part->bone]);
 }
 
-static int is_loose(const Actor *actor, const char *bone)
-{
-    for (int i = 0; i < actor->loose_count; i++) {
-        if (!strcmp(actor->loose[i], bone)) return 1;
-    }
-    return 0;
-}
-
 // some models hang the head on a bone further down so it climbs until it has something
 static void find_head(Pool *pool, const Actor *actor, const Model *model, Posed *posed)
 {
@@ -167,7 +171,7 @@ static void find_head(Pool *pool, const Actor *actor, const Model *model, Posed 
         for (int i = 0; i < model->bone_count; i++) {
             int parent = model->bones[i].parent;
             posed->in_head[i] = i == head || (parent >= 0 && parent < i && posed->in_head[parent]);
-            if (is_loose(actor, model->bones[i].name)) posed->in_head[i] = 0;
+            if (posed->loose[i]) posed->in_head[i] = 0;
             found |= posed->in_head[i] && used[i];
         }
         if (found) return;
@@ -275,19 +279,28 @@ static const Vec3 *find_sticker_normals(Pool *pool, const Model *model, const Pa
     return differs ? normals : 0;
 }
 
+static Vec3 get_start(const Model *model, const Posed *posed, int bone)
+{
+    const float *bind = model->bones[bone].bind;
+    return transform(posed->bones[bone], vec3(bind[3], bind[7], bind[11]));
+}
+
 static void place_points(Mesh *mesh, const Actor *actor, const Model *model, const Posed *posed, const Part *part,
                          const Vec3 *sticker, Vec3 move)
 {
     for (int i = 0; i < part->point_count; i++) {
         const Point *point = &part->points[i];
         Vec3 position = point->position, normal = sticker ? sticker[i] : point->normal;
-        float in_head = 0;
+        float in_head = 0, loose = 0, most = 0;
+        int strand = -1;
         int node = point->node, bone = node >= 0 && node < model->node_count ? model->node_bone[node] : -1;
         if (bone >= 0) {
             const float *bind = model->bones[bone].bind;
             position = transform(posed->bones[bone], transform(bind, position));
             normal = turn(posed->bones[bone], turn(bind, normal));
             in_head = posed->in_head[bone];
+            loose = posed->loose[bone];
+            if (loose) strand = bone;
         } else if (model->node_blend && node >= 0 && node < MAX_NODES && model->node_blend[node].count) {
             const Blend *blend = &model->node_blend[node];
             Vec3 sum = {0}, normal_sum = {0};
@@ -297,6 +310,9 @@ static void place_points(Mesh *mesh, const Actor *actor, const Model *model, con
                 sum = add(sum, scale(transform(posed->bones[w.bone], position), w.weight));
                 normal_sum = add(normal_sum, scale(turn(posed->bones[w.bone], normal), w.weight));
                 if (posed->in_head[w.bone]) in_head += w.weight;
+                if (!posed->loose[w.bone]) continue;
+                loose += w.weight;
+                if (w.weight > most) most = w.weight, strand = w.bone;
             }
             position = sum;
             normal = normal_sum;
@@ -306,6 +322,9 @@ static void place_points(Mesh *mesh, const Actor *actor, const Model *model, con
         mesh->positions[at] =
             add(transform(actor->placement, position), sticker ? scale(mesh->normals[at], 0.004f) : move);
         mesh->head_weight[at] = in_head;
+        mesh->loose_weight[at] = loose;
+        mesh->starts[at] =
+            strand < 0 ? mesh->positions[at] : transform(actor->placement, get_start(model, posed, strand));
         memcpy(mesh->uvs[at], point->uv, sizeof point->uv);
     }
 }
@@ -321,6 +340,8 @@ static int add_midpoint(Mesh *mesh, int a, int b)
     mesh->positions[at] = add(scale(middle, 0.35f), scale(add(on_a, on_b), 0.325f));
     mesh->normals[at] = unit(add(na, nb));
     mesh->head_weight[at] = (mesh->head_weight[a] + mesh->head_weight[b]) / 2;
+    mesh->loose_weight[at] = (mesh->loose_weight[a] + mesh->loose_weight[b]) / 2;
+    mesh->starts[at] = scale(add(mesh->starts[a], mesh->starts[b]), 0.5f);
     for (int i = 0; i < UV_SLOTS; i++) mesh->uvs[at][i] = (mesh->uvs[a][i] + mesh->uvs[b][i]) / 2;
     return at;
 }
@@ -399,6 +420,17 @@ static void close_seams(Pool *pool, Mesh *mesh)
     for (int i = 0; i < mesh->edge_count; i++) {
         const Seam *seam = &seams[seam_of[i]];
         mesh->positions[mesh->edges[i].middle] = scale(seam->sum, 1.f / seam->count);
+    }
+}
+
+// hair left out of the icon closes up where it starts instead of being sliced
+static void close_loose_ends(Mesh *mesh)
+{
+    for (int i = 0; i < mesh->point_count; i++) {
+        float loose = mesh->loose_weight[i];
+        if (loose <= 0) continue;
+        mesh->positions[i] = add(scale(mesh->positions[i], 1 - loose), scale(mesh->starts[i], loose));
+        mesh->head_weight[i] += loose;
     }
 }
 

@@ -103,6 +103,7 @@ static const char *make_pictures(Pool *pool, Mesh *mesh, const Pose *pose, Rect 
     if (mesh->head_count) {
         w = h = size.stc_side;
         zoom = size.detail * fminf(3, 224.f / stc.width);
+        close_loose_ends(mesh);
         Picture icon = draw(pool, mesh, pose, 1, stc, zoom, 220 * size.detail);
         uint8_t *cut = cut_out(pool, &icon, stc, stc, zoom, w, h);
         written &= write_png(pool, out, "stc", add_outline(pool, cut, w, h), w, h);
