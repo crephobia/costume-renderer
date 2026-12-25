@@ -18,7 +18,9 @@
 #define GAME_HAZE (11 / 255.f) // black never gets darker than this in game
 #define SHADOWED_REFLECTION 0.5f
 #define SHINE_TINT 0.5f       // how much shine picks up the colour of the surface
-#define BRIGHT_START 0.6f     // where bright colours begin to ease off
+#define FRONT_SHINE 1.5f      // highlights from the lights in front
+#define PALE_HEADROOM 0.3f    // how much pale surfaces dim so highlights show on them
+#define BRIGHT_START 0.8f     // where bright colours begin to ease off
 #define BRIGHT_COLOUR 0.5f    // how much colour they keep instead of burning out to white
 #define FAINT_REFLECTION 0.4f // how much is kept on parts that are not mirrors
 
@@ -298,7 +300,7 @@ static Lighting light_surface(const Scene *scene, const Surface *s, const float8
         for (int j = 0; j < 3; j++) {
             float8 added = strength[j] * shine;
             result.diffuse[j] += strength[j] * diffuse;
-            result.shine[j] += tint[j] * (from_behind ? added / (1 + added / limit) : added);
+            result.shine[j] += from_behind ? tint[j] * added / (1 + added / limit) : added * FRONT_SHINE;
         }
     }
     return result;
@@ -330,8 +332,9 @@ static void shade_like_game(const Scene *scene, const Material *m, const Surface
 }
 
 // linear light to the pictures final brightness
-static void tone_map(const float *in, float *out)
+static void tone_map(const float *surface, const float *shine, float *out)
 {
+    float in[3] = {surface[0] + shine[0], surface[1] + shine[1], surface[2] + shine[2]};
     float top = fmaxf(in[0], fmaxf(in[1], in[2])), gain = 0;
     if (top >= 0.06f && top < 1) {
         float at = top * 1024;
@@ -340,11 +343,12 @@ static void tone_map(const float *in, float *out)
     } else if (top > 0) {
         gain = 2 * powf(top, -0.1f);
     }
-    float peak = top * gain, room = 1 - BRIGHT_START, eased = 1;
+    // only the surface eases off so highlights stay as bright as they are
+    float peak = fmaxf(surface[0], fmaxf(surface[1], surface[2])) * gain, room = 1 - BRIGHT_START, eased = 1;
     if (peak > BRIGHT_START) eased = (BRIGHT_START + room * (1 - expf((BRIGHT_START - peak) / room))) / peak;
     for (int j = 0; j < 3; j++) {
-        float full = in[j] * gain, burnt = fminf(1, full);
-        out[j] = srgb[(int)((burnt + (full * eased - burnt) * BRIGHT_COLOUR) * 4096 + 0.5f)];
+        float burnt = fminf(1, in[j] * gain), kept = fminf(1, (surface[j] * eased + shine[j]) * gain);
+        out[j] = srgb[(int)((burnt + (kept - burnt) * BRIGHT_COLOUR) * 4096 + 0.5f)];
     }
 }
 
@@ -366,14 +370,16 @@ static void shade(const Scene *scene, const Material *m, int count, const int *x
     float8 colour[3], glow[3] = {splat(0), splat(0), splat(0)}, total[3], with[4], without[4];
     get_colour(m, &s, colour, glow);
     float8 sky = get_open_sky(scene, &s);
+    float8 pale = min8(colour[0], min8(colour[1], colour[2]));
     Lighting light = light_surface(scene, &s, colour, sky);
-    for (int j = 0; j < 3; j++) total[j] = colour[j] * light.diffuse[j] + light.shine[j];
+    for (int j = 0; j < 3; j++) total[j] = colour[j] * (1 - PALE_HEADROOM * pale) * light.diffuse[j];
     if (m->reflects || (!m->shaded && !m->simple)) shade_like_game(scene, m, &s, sky, light.front, with, without);
 
     for (int k = 0; k < count; k++) {
         int at = y[k] * scene->width + x[k];
-        float *out = scene->out + at * 4, in[3] = {total[0][k], total[1][k], total[2][k]};
-        tone_map(in, out);
+        float *out = scene->out + at * 4, surface[3] = {total[0][k], total[1][k], total[2][k]};
+        const float shine[3] = {light.shine[0][k], light.shine[1][k], light.shine[2][k]};
+        tone_map(surface, shine, out);
         out[3] = 1;
         for (int j = 0; j < 3; j++) {
             if (m->shaded) {
@@ -388,7 +394,8 @@ static void shade(const Scene *scene, const Material *m, int count, const int *x
         if (!m->reflects) continue;
 
         // the scene already has a rim light so faint shine should not stack on it
-        float rim = (light.shine[0][k] + light.shine[1][k] + light.shine[2][k]) / fmaxf(1e-4f, in[0] + in[1] + in[2]);
+        float rim = (shine[0] + shine[1] + shine[2]) /
+                    fmaxf(1e-4f, surface[0] + surface[1] + surface[2] + shine[0] + shine[1] + shine[2]);
         float room = 1 - (1 - m->mirror) * fminf(1, rim * 1.5f), added = 0, full = 0;
         float shown = m->halo ? 1 : FAINT_REFLECTION + (1 - FAINT_REFLECTION) * m->mirror;
         for (int j = 0; j < 3; j++) {
