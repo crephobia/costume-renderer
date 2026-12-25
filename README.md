@@ -14,7 +14,7 @@ You can also run it from a command line:
 
     render FitMario05.pac FitNess02.pac -o output
 
-`-o` sets the folder the images are saved to. The .pac files aren't moved or changed.
+`-o` sets the folder the images are saved to.
 
 ## Building
 
