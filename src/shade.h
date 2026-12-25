@@ -5,7 +5,6 @@
 #define ROUGH4 (ROUGHNESS * ROUGHNESS * ROUGHNESS * ROUGHNESS)
 #define PI 3.14159265f
 
-// how the look was tuned
 #define EDGE_SHINE 1.5f        // extra shine at grazing angles
 #define EDGE_SHINE_DARK 0.5f   // how much of that black surfaces keep
 #define EDGE_SHINE_LIGHTS 0.7f // how much of it comes from the lights
