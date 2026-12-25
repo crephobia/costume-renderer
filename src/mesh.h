@@ -133,6 +133,14 @@ static int is_shown(const Model *model, const Part *part, const uint8_t *hidden)
     return part->bone >= model->bone_count || (model->bones[part->bone].visible && !hidden[part->bone]);
 }
 
+static int is_loose(const Actor *actor, const char *bone)
+{
+    for (int i = 0; i < actor->loose_count; i++) {
+        if (!strcmp(actor->loose[i], bone)) return 1;
+    }
+    return 0;
+}
+
 // some models hang the head on a bone further down so it climbs until it has something
 static void find_head(Pool *pool, const Actor *actor, const Model *model, Posed *posed)
 {
@@ -159,6 +167,7 @@ static void find_head(Pool *pool, const Actor *actor, const Model *model, Posed 
         for (int i = 0; i < model->bone_count; i++) {
             int parent = model->bones[i].parent;
             posed->in_head[i] = i == head || (parent >= 0 && parent < i && posed->in_head[parent]);
+            if (is_loose(actor, model->bones[i].name)) posed->in_head[i] = 0;
             found |= posed->in_head[i] && used[i];
         }
         if (found) return;

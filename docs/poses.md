@@ -27,6 +27,7 @@ A pose can have up to four lights.
 | --- | --- |
 | `model m1 ... m12` | 3x4 matrix that places the model |
 | `head bone` | bone the stock icon is cut from |
+| `loose bone` | long hair to leave out of the stock icon, up to eight |
 | `bone name r1 ... r9 [x y z]` | rotation matrix of a bone, and its position if that changes too |
 | `hide bone` | hides the parts on a bone, by name or number |
 | `omit material` | leaves out a material |

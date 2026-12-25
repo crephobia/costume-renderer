@@ -66,6 +66,24 @@ static Box fit_body(const float *crop, const float *usual, Rect now)
                  (int)(now.top + (crop[1] - usual[1]) * zoom - spare / 2), (int)(width * zoom), (int)(height * zoom)};
 }
 
+// an icon goes by the longest side so wide hair does not shrink the whole head
+static Box fit_icon(const float *crop, const float *usual, Rect now)
+{
+    float longest = fmaxf(now.right - now.left, now.bottom - now.top), width = crop[2] - crop[0];
+    float by_length = width * longest / fmaxf(usual[2] - usual[0], usual[3] - usual[1]), whole = longest * 1.08f;
+    Box all = fit_crop(crop, usual, now);
+    // some usual icons cut off a long hat on purpose so only closer ones have to hold the whole head
+    float side = fmaxf(by_length, fminf(whole, fmaxf(width, all.width)));
+    if (fabsf(side - all.width) < 2) return all;
+    if (side >= whole) {
+        return (Box){(int)((now.left + now.right - side) / 2), (int)((now.top + now.bottom - side) / 2), (int)side,
+                     (int)side};
+    }
+    float zoom = side / width, x = (crop[0] + crop[2] - usual[0] - usual[2]) * zoom;
+    return (Box){(int)((now.left + now.right + x - side) / 2), (int)(now.top + (crop[1] - usual[1]) * zoom), (int)side,
+                 (int)side};
+}
+
 // averages rows down to a new width and swaps rows with columns so running it twice resizes both ways
 static float *shrink_rows(Pool *pool, const float *in, int width, int height, int channels, float from, float length,
                           int new_width)

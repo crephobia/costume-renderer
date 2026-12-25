@@ -36,9 +36,9 @@ typedef struct {
 typedef struct {
     float placement[12];
     Name head_bone;
-    int bone_count, hide_count, omit_count, know_count, paint_count, look_count, face_count, nth;
+    int bone_count, hide_count, omit_count, know_count, paint_count, look_count, face_count, loose_count, nth;
     PoseBone bones[256];
-    Name hide[64], omit[32], know[4];
+    Name hide[64], omit[32], know[4], loose[8];
     Paint paints[8];
     Look looks[16];
     Face faces[MAX_FACES];
@@ -82,6 +82,8 @@ static void read_actor_line(Actor *actor, const char *key, const char *name, con
         strcpy(actor->know[actor->know_count++], name);
     } else if (!strcmp(key, "hide") && actor->hide_count < 64) {
         strcpy(actor->hide[actor->hide_count++], name);
+    } else if (!strcmp(key, "loose") && actor->loose_count < 8) {
+        strcpy(actor->loose[actor->loose_count++], name);
     } else if (!strcmp(key, "omit") && actor->omit_count < 32) {
         strcpy(actor->omit[actor->omit_count++], name);
     } else if (!strcmp(key, "paint") && actor->paint_count < 8) {

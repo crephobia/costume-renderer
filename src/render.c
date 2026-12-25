@@ -86,7 +86,7 @@ static const char *make_pictures(Pool *pool, Mesh *mesh, const Pose *pose, Rect 
     int in_place = mesh->head_count && is_in_place(pose->usual_head, head);
     Box csp = in_place ? get_crop(pose->crop[CSP]) : fit_body(pose->crop[CSP], pose->usual_body, body);
     Box bp = in_place ? get_crop(pose->crop[BP]) : fit_crop(pose->crop[BP], pose->usual_head, head);
-    Box stc = fit_crop(pose->crop[STC], pose->usual_head, head);
+    Box stc = fit_icon(pose->crop[STC], pose->usual_head, head);
     // the two big pictures are cut from one drawing
     Box both = {min_int(csp.x, bp.x), min_int(csp.y, bp.y)};
     both.width = max_int(csp.x + csp.width, bp.x + bp.width) - both.x;

@@ -6,11 +6,17 @@ light -0.32605 -0.83668 0.44007 2.5 2.42022 2.35788 0.1745 1.0 1
 light 0.86454 -0.2676 0.4254 1.23542 1.34773 1.5 0.5236 0.0 0
 crop csp 830 187 1252 715
 crop bp 941 241 1114 442
-crop stc 936 197 1123 384
+crop stc 948 198 1108 358
 usual body 842.1 207.7 1290.0 1052.7
-usual head 962.9 207.7 1244.0 484.3
+usual head 962.9 207.7 1092.4 349.2
 model 0.2 0 0 0 0 0 -0.2 0 0 0.2 0 0
 head HeadN
+loose HairAN
+loose HariBN
+loose HairCN
+loose HairDN
+loose LMomiAN
+loose RMomiAN
 hide 1
 hide BlinkHalfM
 hide BlinkM
