@@ -2,7 +2,7 @@
 
 A pose is a text file with one setting per line. Its name decides which skins use it: `mario.pose` is picked for `FitMario05.pac`. The longest name that matches wins.
 
-Costumes with their own model usually share the fighter's pose. The few that don't have a small file with just the bones that differ, like `mario-doctor.pose`, and the main pose says when to use it with an `other` line.
+Costumes with their own model usually share the fighter's pose. The few that don't have a small file with just the lines that differ, like `mario-doctor.pose`, and the main pose says when to use it with an `other` line.
 
 Colours are linear light, z is up, and matrices are written row by row.
 
@@ -17,7 +17,7 @@ Colours are linear light, z is up, and matrices are written row by row.
 | `crop csp/bp/stc left top right bottom` | what each picture shows |
 | `usual body/head left top right bottom` | where the normal costume sits, so crops can follow bigger or smaller skins |
 | `prop file` | extra mesh to add, such as a held item |
-| `other file material` | pose file with bones to use instead when the skin uses this material, up to four |
+| `other file material` | pose file to add on top when the skin uses this material, up to four |
 
 A pose can have up to four lights.
 
@@ -58,6 +58,6 @@ The crops are found by themselves if the scene is still inside the CSProject fol
 A few things need fixing by hand:
 
 - Stock icons use CSProject's framing. The poses in this repo were resized to match Project+, so copy the `crop stc` line from one of those if the head is the wrong size.
-- Held items that aren't in the costume file, like Snake's gun, are skipped. The two `.prop` files here were made separately.
+- Held items that aren't in the costume file, like Snake's gun, are skipped. The `.prop` files here were made separately.
 - Zero Suit Samus's gun has no working rig in her scene, so its `model` line ends up wrong.
 - If the whole fighter comes out too big or small, adjust `usual body`. Olimar needs this.

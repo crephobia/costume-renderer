@@ -44,7 +44,7 @@ typedef struct {
     Face faces[MAX_FACES];
 } Actor;
 
-// bones to use instead when a skin has this material
+// lines to use on top when a skin has this material
 typedef struct {
     char file[1024];
     Name material;

@@ -110,7 +110,7 @@ static const char *make_pictures(Pool *pool, Mesh *mesh, const Pose *pose, Rect 
     return written ? 0 : "could not write the pictures";
 }
 
-static void use_other_bones(const Costume *costume, Pose *pose)
+static void use_other_pose(const Costume *costume, Pose *pose)
 {
     for (int i = 0; i < pose->other_count; i++) {
         for (int k = 0; k < costume->model_count; k++) {
@@ -137,7 +137,7 @@ static const char *render(Pool *pool, const char *path, const char *poses, const
     costume->pool = pool;
     read_costume(costume, skin, 0);
 
-    use_other_bones(costume, pose);
+    use_other_pose(costume, pose);
 
     Model *models[MAX_ACTORS] = {0}, *prop = read_prop(pool, pose->prop);
     int triangles = prop ? prop->triangle_count : 0, materials = prop ? prop->material_count : 0;
