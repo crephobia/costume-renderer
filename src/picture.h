@@ -118,11 +118,11 @@ static uint8_t *cut_out(Pool *pool, const Picture *picture, Box part, Box box, f
     return out;
 }
 
-// solid black and two pixels wide so it is still a whole pixel at the games size
+// solid black and one pixel wide at the games size
 static uint8_t *add_outline(Pool *pool, uint8_t *in, int width, int height)
 {
-    const float reach = 2.5f;
-    const int edge = 2, radius = 4;
+    const int edge = width / 32, radius = edge + 1;
+    const float reach = edge + 0.5f;
     uint8_t *out = NEW(pool, uint8_t, width * height * 4);
     for (int y = 0; y < height; y++) {
         for (int x = 0; x < width; x++) {

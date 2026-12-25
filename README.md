@@ -6,15 +6,20 @@ Renders the CSP, battle portrait and stock icon for a Brawl or Project+ costume 
 
 Drag your .pac files onto `render.exe`. The images get saved next to each .pac, so `FitMario05.pac` gives you:
 
-- `FitMario05_csp.png` (256x320)
-- `FitMario05_bp.png` (192x224)
-- `FitMario05_stc.png` (64x64)
+- `FitMario05_csp.png` (128x160)
+- `FitMario05_bp.png` (48x56)
+- `FitMario05_stc.png` (32x32)
   
 You can also run it from a command line:
 
     render FitMario05.pac FitNess02.pac -o output
 
 `-o` sets the folder the images are saved to.
+
+Those sizes are what the game uses. For bigger ones, add:
+
+- `-large` for 256x320, 192x224 and 64x64
+- `-hd` for 512x640, 384x448 and 128x128, meant for HD texture packs
 
 ## Building
 

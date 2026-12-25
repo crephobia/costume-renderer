@@ -68,7 +68,19 @@ static void aim_reflections(Mesh *mesh, const View *view)
     }
 }
 
-static const char *make_pictures(Pool *pool, Mesh *mesh, const Pose *pose, Rect body, Rect head, const char *out)
+typedef struct {
+    int csp_width, csp_height, bp_width, bp_height, stc_side;
+    float detail;
+} Sizes;
+
+static const Sizes picture_sizes[] = {
+    [GAME_SIZE] = {128, 160, 48, 56, 32, 1},
+    [LARGE] = {256, 320, 192, 224, 64, 1},
+    [HD] = {512, 640, 384, 448, 128, 2},
+};
+
+static const char *make_pictures(Pool *pool, Mesh *mesh, const Pose *pose, Rect body, Rect head, const char *out,
+                                 Sizes size)
 {
     enum { MAX_SIDE = 8000 };
     Box csp = fit_crop(pose->crop[CSP], pose->usual_body, body), bp = fit_crop(pose->crop[BP], pose->usual_head, head);
@@ -77,23 +89,27 @@ static const char *make_pictures(Pool *pool, Mesh *mesh, const Pose *pose, Rect 
     Box both = {min_int(csp.x, bp.x), min_int(csp.y, bp.y)};
     both.width = max_int(csp.x + csp.width, bp.x + bp.width) - both.x;
     both.height = max_int(csp.y + csp.height, bp.y + bp.height) - both.y;
-    float zoom = fminf(3, fmaxf(256 * 2.25f / csp.width, 192 * 2.25f * 0.82f / bp.width));
+    float zoom = size.detail * fminf(3, fmaxf(256 * 2.25f / csp.width, 192 * 2.25f * 0.82f / bp.width));
     if (both.width <= 0 || both.height <= 0 || both.width * zoom >= MAX_SIDE || both.height * zoom >= MAX_SIDE)
         return "its size makes no sense";
 
-    Picture big = draw(pool, mesh, pose, 0, both, zoom, 450);
-    int written = write_png(pool, out, "csp", cut_out(pool, &big, csp, both, zoom, 256, 320), 256, 320);
-    written &= write_png(pool, out, "bp", cut_out(pool, &big, bp, both, zoom, 192, 224), 192, 224);
+    int w = size.csp_width, h = size.csp_height;
+    Picture big = draw(pool, mesh, pose, 0, both, zoom, 450 * size.detail);
+    int written = write_png(pool, out, "csp", cut_out(pool, &big, csp, both, zoom, w, h), w, h);
+    w = size.bp_width, h = size.bp_height;
+    written &= write_png(pool, out, "bp", cut_out(pool, &big, bp, both, zoom, w, h), w, h);
     if (mesh->head_count) {
-        zoom = fminf(3, 224.f / stc.width);
-        Picture icon = draw(pool, mesh, pose, 1, stc, zoom, 220);
-        written &= write_png(pool, out, "stc", add_outline(pool, cut_out(pool, &icon, stc, stc, zoom, 64, 64), 64, 64),
-                             64, 64);
+        w = h = size.stc_side;
+        zoom = size.detail * fminf(3, 224.f / stc.width);
+        Picture icon = draw(pool, mesh, pose, 1, stc, zoom, 220 * size.detail);
+        uint8_t *cut = cut_out(pool, &icon, stc, stc, zoom, w, h);
+        written &= write_png(pool, out, "stc", add_outline(pool, cut, w, h), w, h);
     }
     return written ? 0 : "could not write the pictures";
 }
 
-static const char *render(Pool *pool, const char *path, const char *poses, const char *fighter, const char *out)
+static const char *render(Pool *pool, const char *path, const char *poses, const char *fighter, const char *out,
+                          PictureSize size)
 {
     Bytes skin = read_file(pool, path);
     if (skin.size < 32) return "could not read the file";
@@ -133,13 +149,13 @@ static const char *render(Pool *pool, const char *path, const char *poses, const
     aim_reflections(&mesh, &view);
     measure_reflections(&mesh, view.back);
     find_see_through(&mesh);
-    return make_pictures(pool, &mesh, pose, body, head, out);
+    return make_pictures(pool, &mesh, pose, body, head, out, picture_sizes[size]);
 }
 
-const char *render_skin(const char *skin, const char *poses, const char *fighter, const char *out)
+const char *render_skin(const char *skin, const char *poses, const char *fighter, const char *out, PictureSize size)
 {
     Pool pool = {0};
-    const char *problem = render(&pool, skin, poses, fighter, out);
+    const char *problem = render(&pool, skin, poses, fighter, out, size);
     pool_free(&pool);
     return problem;
 }

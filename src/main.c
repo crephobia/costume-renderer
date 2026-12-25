@@ -13,6 +13,7 @@
 
 static RenderSkin *render_skin;
 static const char *fighter, *out_folder;
+static PictureSize picture_size;
 static char poses[1024];
 static char **skins;
 static int skin_count, next_skin, failures;
@@ -47,7 +48,7 @@ static void *work(void *unused)
         if (i >= skin_count) return 0;
         char out[1024];
         get_output_name(skins[i], out, sizeof out);
-        const char *problem = render_skin(skins[i], poses, fighter, out);
+        const char *problem = render_skin(skins[i], poses, fighter, out, picture_size);
         pthread_mutex_lock(&lock);
         if (problem) failures++;
         printf("%s: %s\n", skins[i] + get_folder_length(skins[i]), problem ? problem : "done");
@@ -139,12 +140,16 @@ static int run(int argc, char **argv)
             fighter = argv[++i];
         } else if (!strcmp(argv[i], "-p") && has_value) {
             snprintf(poses, sizeof poses, "%s", argv[++i]);
+        } else if (!strcmp(argv[i], "-large")) {
+            picture_size = LARGE;
+        } else if (!strcmp(argv[i], "-hd")) {
+            picture_size = HD;
         } else {
             skins[skin_count++] = argv[i];
         }
     }
     if (!skin_count) {
-        puts("usage: render [-o folder] [-f fighter] [-p poses] skin.pac ...");
+        puts("usage: render [-large | -hd] [-o folder] [-f fighter] [-p poses] skin.pac ...");
         return 2;
     }
 
@@ -160,6 +165,8 @@ static int run(int argc, char **argv)
     int count = count_cores();
     if (count > skin_count) count = skin_count;
     if (count > MAX_THREADS) count = MAX_THREADS;
+    // hd takes a few hundred megabytes for each skin
+    if (picture_size == HD && count > 4) count = 4;
     for (int i = 0; i < count; i++) pthread_create(&threads[i], 0, work, 0);
     for (int i = 0; i < count; i++) pthread_join(threads[i], 0);
     return failures != 0;
