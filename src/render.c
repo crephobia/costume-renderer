@@ -154,13 +154,14 @@ static const char *render(Pool *pool, const char *path, const char *poses, const
     }
     if (!models[0]) return "no model in it";
 
-    Mesh mesh = new_mesh(pool, triangles, materials);
+    Mesh mesh = new_mesh(pool, size == HD ? triangles * 4 : triangles, materials);
     int number = get_costume_number(path);
     for (int i = 0; i < pose->actor_count; i++) {
         if (models[i]) add_model(&mesh, costume, &pose->actors[i], models[i], number);
     }
     if (!mesh.triangle_count) return "nothing to draw in it";
     close_seams(pool, &mesh);
+    if (size == HD) split_again(pool, &mesh);
     Rect body = get_bounds(&mesh, pose, 0), head = mesh.head_count ? get_bounds(&mesh, pose, 1) : body;
     if (prop) {
         Actor *still = NEW(pool, Actor, 1);

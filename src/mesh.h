@@ -19,7 +19,7 @@ typedef struct {
 
 static Mesh new_mesh(Pool *pool, int triangles, int materials)
 {
-    // every triangle is split in four
+    // room for every triangle split in four
     return (Mesh){
         .materials = NEW(pool, Material, materials + 1),
         .triangles = NEW(pool, int, triangles * 12 + 3),
@@ -373,37 +373,53 @@ static int add_midpoint(Mesh *mesh, int a, int b)
     return at;
 }
 
-static void split_triangles(Pool *pool, Mesh *mesh, const Part *part, int first_point, int material, int flip)
+typedef struct {
+    Edge *edges;
+    int size;
+} EdgeTable;
+
+static EdgeTable new_edge_table(Pool *pool, int triangles)
+{
+    int size = 1;
+    while (size < triangles * 4) size *= 2;
+    return (EdgeTable){NEW(pool, Edge, size), size};
+}
+
+static void split_triangle(Pool *pool, Mesh *mesh, EdgeTable *table, const int *corners, int material, int in_head)
 {
     static const int pieces[4][3] = {{0, 3, 5}, {3, 1, 4}, {5, 4, 2}, {3, 4, 5}};
-    int size = 1;
-    while (size < part->triangle_count * 4) size *= 2;
-    Edge *edges = NEW(pool, Edge, size);
+    int id[6] = {corners[0], corners[1], corners[2]}, last = table->size - 1;
+    for (int k = 0; k < 3; k++) {
+        int a = id[k], b = id[(k + 1) % 3], low = min_int(a, b), high = max_int(a, b);
+        uint32_t hash = low * 73856093u ^ high * 19349663u;
+        hash ^= hash >> 13;
+        Edge *edge = &table->edges[hash & last];
+        while (edge->middle && (edge->low != low || edge->high != high)) edge = &table->edges[++hash & last];
+        if (!edge->middle) {
+            *edge = (Edge){low, high, add_midpoint(mesh, a, b)};
+            mesh->edges = pool_grow(pool, mesh->edges, &mesh->edge_capacity, mesh->edge_count + 1, sizeof(Edge));
+            mesh->edges[mesh->edge_count++] = *edge;
+        }
+        id[3 + k] = edge->middle;
+    }
+    for (int piece = 0; piece < 4; piece++) {
+        for (int k = 0; k < 3; k++) mesh->triangles[mesh->triangle_count * 3 + k] = id[pieces[piece][k]];
+        mesh->materials_of[mesh->triangle_count++] = material;
+        if (!in_head) continue;
+        for (int k = 0; k < 3; k++) mesh->head_triangles[mesh->head_count * 3 + k] = id[pieces[piece][k]];
+        mesh->head_materials[mesh->head_count++] = material;
+    }
+}
+
+static void split_triangles(Pool *pool, Mesh *mesh, const Part *part, int first_point, int material, int flip)
+{
+    EdgeTable table = new_edge_table(pool, part->triangle_count);
     for (int i = 0; i < part->triangle_count; i++) {
         const int *t = part->triangles + i * 3;
-        int id[6] = {first_point + t[0], first_point + t[flip ? 2 : 1], first_point + t[flip ? 1 : 2]};
-        for (int k = 0; k < 3; k++) {
-            int a = id[k], b = id[(k + 1) % 3], low = min_int(a, b), high = max_int(a, b);
-            uint32_t hash = low * 73856093u ^ high * 19349663u;
-            hash ^= hash >> 13;
-            Edge *edge = &edges[hash & (size - 1)];
-            while (edge->middle && (edge->low != low || edge->high != high)) edge = &edges[++hash & (size - 1)];
-            if (!edge->middle) {
-                *edge = (Edge){low, high, add_midpoint(mesh, a, b)};
-                mesh->edges = pool_grow(pool, mesh->edges, &mesh->edge_capacity, mesh->edge_count + 1, sizeof(Edge));
-                mesh->edges[mesh->edge_count++] = *edge;
-            }
-            id[3 + k] = edge->middle;
-        }
+        int id[3] = {first_point + t[0], first_point + t[flip ? 2 : 1], first_point + t[flip ? 1 : 2]};
         const float *head = mesh->head_weight;
         int in_head = fmaxf(head[id[0]], fmaxf(head[id[1]], head[id[2]])) > 0.5f;
-        for (int piece = 0; piece < 4; piece++) {
-            for (int k = 0; k < 3; k++) mesh->triangles[mesh->triangle_count * 3 + k] = id[pieces[piece][k]];
-            mesh->materials_of[mesh->triangle_count++] = material;
-            if (!in_head) continue;
-            for (int k = 0; k < 3; k++) mesh->head_triangles[mesh->head_count * 3 + k] = id[pieces[piece][k]];
-            mesh->head_materials[mesh->head_count++] = material;
-        }
+        split_triangle(pool, mesh, &table, id, material, in_head);
     }
 }
 
@@ -448,6 +464,27 @@ static void close_seams(Pool *pool, Mesh *mesh)
         const Seam *seam = &seams[seam_of[i]];
         mesh->positions[mesh->edges[i].middle] = scale(seam->sum, 1.f / seam->count);
     }
+}
+
+// big pictures show the corners that are left after one split
+static void split_again(Pool *pool, Mesh *mesh)
+{
+    int count = mesh->triangle_count, head_count = mesh->head_count;
+    int *triangles = NEW_RAW(pool, int, count * 3), *head = NEW_RAW(pool, int, head_count * 3 + 1);
+    short *materials = NEW_RAW(pool, short, count);
+    memcpy(triangles, mesh->triangles, count * 3 * sizeof *triangles);
+    memcpy(head, mesh->head_triangles, head_count * 3 * sizeof *head);
+    memcpy(materials, mesh->materials_of, count * sizeof *materials);
+    make_room(pool, mesh, count * 3);
+    EdgeTable table = new_edge_table(pool, count);
+    mesh->triangle_count = mesh->head_count = mesh->edge_count = 0;
+    for (int i = 0, next = 0; i < count; i++) {
+        // the head has the same triangles in the same order
+        int in_head = next < head_count && !memcmp(head + next * 3, triangles + i * 3, 3 * sizeof *head);
+        next += in_head;
+        split_triangle(pool, mesh, &table, triangles + i * 3, materials[i], in_head);
+    }
+    close_seams(pool, mesh);
 }
 
 // hair left out of the icon closes up where it starts instead of being sliced
