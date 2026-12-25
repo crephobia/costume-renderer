@@ -9,6 +9,7 @@ crop bp 868 91 1156 427
 crop stc 837 64 1195 422
 usual body 804.5 88.5 1273.5 1064.8
 usual head 889.5 88.5 1144.4 406.9
+other wolf-retro.pose patchbelt
 model 0.2 0 0 0 0 0 -0.2 0 0 0.2 0 0
 head HeadN
 hide 2

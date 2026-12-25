@@ -83,7 +83,9 @@ static const char *make_pictures(Pool *pool, Mesh *mesh, const Pose *pose, Rect 
                                  Sizes size)
 {
     enum { MAX_SIDE = 8000 };
-    Box csp = fit_crop(pose->crop[CSP], pose->usual_body, body), bp = fit_crop(pose->crop[BP], pose->usual_head, head);
+    int in_place = mesh->head_count && is_in_place(pose->usual_head, head);
+    Box csp = in_place ? get_crop(pose->crop[CSP]) : fit_crop(pose->crop[CSP], pose->usual_body, body);
+    Box bp = in_place ? get_crop(pose->crop[BP]) : fit_crop(pose->crop[BP], pose->usual_head, head);
     Box stc = fit_crop(pose->crop[STC], pose->usual_head, head);
     // the two big pictures are cut from one drawing
     Box both = {min_int(csp.x, bp.x), min_int(csp.y, bp.y)};
@@ -108,6 +110,22 @@ static const char *make_pictures(Pool *pool, Mesh *mesh, const Pose *pose, Rect 
     return written ? 0 : "could not write the pictures";
 }
 
+static void use_other_bones(const Costume *costume, Pose *pose)
+{
+    for (int i = 0; i < pose->other_count; i++) {
+        for (int k = 0; k < costume->model_count; k++) {
+            const Model *model = &costume->models[k];
+            for (int j = 0; j < model->part_count; j++) {
+                const Part *part = &model->parts[j];
+                if (!part->triangle_count || strcmp(model->materials[part->material].name, pose->others[i].material))
+                    continue;
+                read_pose(pose->others[i].file, pose);
+                return;
+            }
+        }
+    }
+}
+
 static const char *render(Pool *pool, const char *path, const char *poses, const char *fighter, const char *out,
                           PictureSize size)
 {
@@ -118,6 +136,8 @@ static const char *render(Pool *pool, const char *path, const char *poses, const
     Costume *costume = NEW(pool, Costume, 1);
     costume->pool = pool;
     read_costume(costume, skin, 0);
+
+    use_other_bones(costume, pose);
 
     Model *models[MAX_ACTORS] = {0}, *prop = read_prop(pool, pose->prop);
     int triangles = prop ? prop->triangle_count : 0, materials = prop ? prop->material_count : 0;

@@ -82,7 +82,6 @@ static Posed pose_bones(Pool *pool, const Actor *actor, const Model *model)
         m[3] = origin.x;
         m[7] = origin.y;
         m[11] = origin.z;
-        posed.in_head[i] = !strcmp(bone->name, actor->head_bone) || (parent && posed.in_head[bone->parent]);
         posed.hidden[i] = is_hidden(actor, bone) || (parent && posed.hidden[bone->parent]);
     }
     return posed;
@@ -132,6 +131,38 @@ static int is_shown(const Model *model, const Part *part, const uint8_t *hidden)
 {
     if (!part->triangle_count) return 0;
     return part->bone >= model->bone_count || (model->bones[part->bone].visible && !hidden[part->bone]);
+}
+
+// some models hang the head on a bone further down so it climbs until it has something
+static void find_head(Pool *pool, const Actor *actor, const Model *model, Posed *posed)
+{
+    int head = find_bone(model, actor->head_bone);
+    uint8_t *used = NEW(pool, uint8_t, model->bone_count);
+    for (int i = 0; i < model->part_count; i++) {
+        const Part *part = &model->parts[i];
+        if (!is_shown(model, part, posed->hidden)) continue;
+        for (int k = 0; k < part->point_count; k++) {
+            int node = part->points[k].node, bone = node >= 0 && node < model->node_count ? model->node_bone[node] : -1;
+            if (bone >= 0) {
+                used[bone] = 1;
+            } else if (model->node_blend && node >= 0 && node < MAX_NODES) {
+                const Blend *blend = &model->node_blend[node];
+                for (int j = 0; j < blend->count; j++) {
+                    if (blend->weights[j].bone >= 0 && blend->weights[j].weight > 0.5f)
+                        used[blend->weights[j].bone] = 1;
+                }
+            }
+        }
+    }
+    for (int climbs = 0; head >= 0 && climbs < 4; climbs++, head = model->bones[head].parent) {
+        int found = 0;
+        for (int i = 0; i < model->bone_count; i++) {
+            int parent = model->bones[i].parent;
+            posed->in_head[i] = i == head || (parent >= 0 && parent < i && posed->in_head[parent]);
+            found |= posed->in_head[i] && used[i];
+        }
+        if (found) return;
+    }
 }
 
 static void aim_eyes(const Actor *actor, Material *materials, int count)
@@ -383,6 +414,7 @@ static void add_model(Mesh *mesh, Costume *c, const Actor *actor, const Model *m
     int mirrored = dot(cross(vec3(p[0], p[4], p[8]), vec3(p[1], p[5], p[9])), vec3(p[2], p[6], p[10])) < 0;
     Posed posed = pose_bones(pool, actor, model);
     pick_faces(actor, model, posed.hidden);
+    find_head(pool, actor, model, &posed);
 
     for (int i = 0; i < model->part_count; i++) {
         const Part *part = &model->parts[i];

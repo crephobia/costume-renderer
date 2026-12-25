@@ -9,6 +9,7 @@ crop bp 938 154 1082 322
 crop stc 935 163 1099 327
 usual body 793.1 172.2 1193.6 1062.7
 usual head 955.9 172.2 1077.7 305.8
+other ganon-beast.pose BeardFurMat
 model 0.16 0 0 0 0 0 -0.16 0 0 0.16 0 0
 head HeadN
 hide 1

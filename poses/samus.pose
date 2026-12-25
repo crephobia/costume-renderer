@@ -9,6 +9,7 @@ crop bp 887 109 1052 302
 crop stc 867 88 1074 295
 usual body 688.1 55.6 1245.1 1041.8
 usual head 895.9 120.3 1050.1 257.2
+other samus-fusion.pose SuitGold
 model 0.2 0 0 0 0 0 -0.2 0 0 0.2 0 0
 head HeadN
 hide 1

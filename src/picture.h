@@ -24,13 +24,28 @@ static Rect get_bounds(const Mesh *mesh, const Pose *pose, int head_only)
     return r;
 }
 
+// a head where the usual one is means the body fits too however far its cape or sword reaches
+static int is_in_place(const float *usual, Rect head)
+{
+    float width = usual[2] - usual[0], height = usual[3] - usual[1];
+    float shared_width = fminf(head.right, usual[2]) - fmaxf(head.left, usual[0]),
+          shared_height = fminf(head.bottom, usual[3]) - fmaxf(head.top, usual[1]);
+    // a hat or antenna sticks out one way but a bigger head grows both ways
+    int is_big = head.right - head.left > 1.6f * width && head.bottom - head.top > 1.6f * height;
+    // the face is not where it should be on a head that reaches far down
+    int is_long = head.bottom - usual[3] > 0.65f * height;
+    return shared_width > 0.8f * width && shared_height > 0.8f * height && !is_big && !is_long;
+}
+
+static Box get_crop(const float *crop) { return (Box){crop[0], crop[1], crop[2] - crop[0], crop[3] - crop[1]}; }
+
 // the poses own crop moved and zoomed to fit skins of another size
 static Box fit_crop(const float *crop, const float *usual, Rect now)
 {
     float width = crop[2] - crop[0], height = crop[3] - crop[1];
     float zoom = fmaxf((now.right - now.left) / (usual[2] - usual[0]), (now.bottom - now.top) / (usual[3] - usual[1]));
     int fits = now.left >= crop[0] - 2 && now.right <= crop[2] + 2 && now.top >= crop[1] - 2;
-    if (zoom > 0.93f && zoom < 1.04f && fits) return (Box){crop[0], crop[1], width, height};
+    if (zoom > 0.93f && zoom < 1.04f && fits) return get_crop(crop);
     float middle = (crop[0] + crop[2]) / 2 - (usual[0] + usual[2]) / 2, top = crop[1] - usual[1];
     width *= zoom;
     height *= zoom;

@@ -9,6 +9,7 @@ crop bp 819 370 1086 681
 crop stc 810 350 1120 661
 usual body 819.6 372.8 1201.8 1048.5
 usual head 844.1 372.8 1084.5 640.8
+other mario-doctor.pose FitMarioBodyB_Ct
 model 0.2 0 0 0 0 0 -0.2 0 0 0.2 0 0
 head HeadN
 omit kage

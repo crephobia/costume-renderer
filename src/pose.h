@@ -4,7 +4,7 @@
 
 // see docs/poses.md for what each line of a pose file means
 enum { CSP, BP, STC };
-enum { MAX_ACTORS = 6, MAX_LIGHTS = 4, MAX_FACES = 4 };
+enum { MAX_ACTORS = 6, MAX_LIGHTS = 4, MAX_FACES = 4, MAX_OTHERS = 4 };
 typedef char Name[48];
 
 typedef struct {
@@ -44,6 +44,12 @@ typedef struct {
     Face faces[MAX_FACES];
 } Actor;
 
+// bones to use instead when a skin has this material
+typedef struct {
+    char file[1024];
+    Name material;
+} Other;
+
 typedef struct {
     int width, height, light_count, actor_count;
     float camera[12], focal, ambient;
@@ -51,6 +57,8 @@ typedef struct {
     char prop[1024];
     Light lights[MAX_LIGHTS];
     Actor actors[MAX_ACTORS];
+    int other_count;
+    Other others[MAX_OTHERS];
 } Pose;
 
 static int parse_floats(const char *text, float *out, int count)
@@ -95,13 +103,23 @@ static void read_actor_line(Actor *actor, const char *key, const char *name, con
         if (sscanf(rest, "%47s", face->posed) < 1) return;
         strcpy(face->normal, name);
         actor->face_count++;
-    } else if (!strcmp(key, "bone") && actor->bone_count < 256) {
-        PoseBone *bone = &actor->bones[actor->bone_count++];
+    } else if (!strcmp(key, "bone")) {
+        int at = 0;
+        parse_floats(rest, v, 12);
+        while (at < actor->bone_count && strcmp(actor->bones[at].name, name)) at++;
+        if (at == 256) return;
+        if (at == actor->bone_count) actor->bone_count++;
+        PoseBone *bone = &actor->bones[at];
         strcpy(bone->name, name);
-        int got = parse_floats(rest, v, 12);
         memcpy(bone->turn, v, 36);
-        if (got == 12) memcpy(bone->move, v + 9, 12);
+        memcpy(bone->move, v + 9, 12);
     }
+}
+
+static void get_neighbour(const char *path, const char *name, char *out, int size)
+{
+    const char *folder_end = strrchr(path, '/');
+    snprintf(out, size, "%.*s%s", folder_end ? (int)(folder_end + 1 - path) : 0, path, name);
 }
 
 static int read_pose(const char *path, Pose *pose)
@@ -109,7 +127,7 @@ static int read_pose(const char *path, Pose *pose)
     FILE *file = open_file(path, "rb");
     if (!file) return 0;
     Actor *actor = pose->actors;
-    pose->actor_count = 1;
+    if (!pose->actor_count) pose->actor_count = 1;
     char line[1024], key[32];
     while (fgets(line, sizeof line, file)) {
         int key_end = 0, name_end = 0;
@@ -137,9 +155,12 @@ static int read_pose(const char *path, Pose *pose)
         } else if (!strcmp(key, "usual")) {
             parse_floats(rest, !strcmp(name, "head") ? pose->usual_head : pose->usual_body, 4);
         } else if (!strcmp(key, "prop")) {
-            const char *folder_end = strrchr(path, '/');
-            snprintf(pose->prop, sizeof pose->prop, "%.*s%s", folder_end ? (int)(folder_end + 1 - path) : 0, path,
-                     name);
+            get_neighbour(path, name, pose->prop, sizeof pose->prop);
+        } else if (!strcmp(key, "other") && pose->other_count < MAX_OTHERS) {
+            Other *other = &pose->others[pose->other_count];
+            if (sscanf(rest, "%47s", other->material) < 1) continue;
+            get_neighbour(path, name, other->file, sizeof other->file);
+            pose->other_count++;
         } else if (!strcmp(key, "actor")) {
             if (pose->actor_count == MAX_ACTORS) break;
             actor = &pose->actors[pose->actor_count++];

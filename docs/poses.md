@@ -2,6 +2,8 @@
 
 A pose is a text file with one setting per line. Its name decides which skins use it: `mario.pose` is picked for `FitMario05.pac`. The longest name that matches wins.
 
+Costumes with their own model usually share the fighter's pose. The few that don't have a small file with just the bones that differ, like `mario-doctor.pose`, and the main pose says when to use it with an `other` line.
+
 Colours are linear light, z is up, and matrices are written row by row.
 
 ## Scene
@@ -15,6 +17,7 @@ Colours are linear light, z is up, and matrices are written row by row.
 | `crop csp/bp/stc left top right bottom` | what each picture shows |
 | `usual body/head left top right bottom` | where the normal costume sits, so crops can follow bigger or smaller skins |
 | `prop file` | extra mesh to add, such as a held item |
+| `other file material` | pose file with bones to use instead when the skin uses this material, up to four |
 
 A pose can have up to four lights.
 
