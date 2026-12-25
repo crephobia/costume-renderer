@@ -7,6 +7,7 @@
 #include <windows.h>
 #include <shellapi.h>
 #else
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -72,6 +73,13 @@ static char **get_arguments(int *count)
     return arguments;
 }
 
+static void make_folder(const char *path)
+{
+    wchar_t wide[1024];
+    MultiByteToWideChar(CP_UTF8, 0, path, -1, wide, 1024);
+    CreateDirectoryW(wide, 0);
+}
+
 static void find_program(char *path, int size)
 {
     wchar_t wide[1024];
@@ -95,6 +103,8 @@ static void wait_if_own_window(void)
     getchar();
 }
 #else
+static void make_folder(const char *path) { mkdir(path, 0777); }
+
 static void find_program(char *path, int size)
 {
     ssize_t length = readlink("/proc/self/exe", path, size - 1);
@@ -104,6 +114,16 @@ static void find_program(char *path, int size)
 static int count_cores(void) { return sysconf(_SC_NPROCESSORS_ONLN); }
 static void wait_if_own_window(void) {}
 #endif
+
+static void make_folders(const char *path)
+{
+    char part[1024];
+    for (size_t i = 1; i <= strlen(path) && i < sizeof part; i++) {
+        if (path[i] && path[i] != '/' && path[i] != '\\') continue;
+        snprintf(part, sizeof part, "%.*s", (int)i, path);
+        make_folder(part);
+    }
+}
 
 static int run(int argc, char **argv)
 {
@@ -127,6 +147,8 @@ static int run(int argc, char **argv)
         puts("usage: render [-o folder] [-f fighter] [-p poses] skin.pac ...");
         return 2;
     }
+
+    if (out_folder) make_folders(out_folder);
 
     __builtin_cpu_init();
     int modern = __builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma");
