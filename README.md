@@ -2,11 +2,9 @@
 
 Renders the CSP, battle portrait and stock icon for a Brawl or Project+ costume straight from its .pac. It uses poses and lighting from CSProject.
 
-![Six custom skins, with the CSP each came with above the rendered pictures](docs/examples.png)
+![Five custom skins, each with its CSP, battle portrait and stock icon](docs/examples.png)
 
-Top: the CSP each skin came with. Bottom: rendered.
-
-Skins: [Sunshine Mario](https://gamebanana.com/mods/290638) and [Metal Mario](https://gamebanana.com/mods/247084) by SJS, [Dr. Mario](https://gamebanana.com/mods/449021) by DemKnux, [Hooded Diddy](https://gamebanana.com/mods/455653) by Chucklez, [Dark Link](https://gamebanana.com/mods/247108) by tyleto, [Ocarina of Time Link](https://gamebanana.com/mods/247114) by MaybeGreg.
+Skins: [Builder Mario](https://gamebanana.com/mods/323275), [Mr. L](https://gamebanana.com/mods/292226), [Ice Mario](https://gamebanana.com/mods/247077) and [Sunshine Mario](https://gamebanana.com/mods/290638) by SJS, [Cerise](https://gamebanana.com/mods/721712) by NoUsername.
 
 ## Usage
 
