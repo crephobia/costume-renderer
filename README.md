@@ -57,11 +57,6 @@ To build the Windows exe from Linux:
     sudo apt install gcc-mingw-w64-x86-64 libz-mingw-w64-dev
     make CC=x86_64-w64-mingw32-gcc
 
-### If something goes wrong
-
-- `zlib.h: No such file or directory` means zlib is missing, or on Windows, that you're in the wrong MSYS2 window.
-- `no pose for this fighter` means the `poses` folder isn't next to the program, or there's no pose for that fighter yet.
-
 ## Editing poses
 
 The files in `poses` are plain text, so you can change the camera, lights and pose without rebuilding anything. [docs/poses.md](docs/poses.md) lists what each line does.
