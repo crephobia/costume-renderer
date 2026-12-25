@@ -53,6 +53,19 @@ static Box fit_crop(const float *crop, const float *usual, Rect now)
                  (int)height};
 }
 
+// wide skins may run past the sides a little since fitting all of an ear or a hammer makes the rest tiny
+static Box fit_body(const float *crop, const float *usual, Rect now)
+{
+    float width = crop[2] - crop[0], height = crop[3] - crop[1], usual_height = usual[3] - usual[1];
+    float now_width = now.right - now.left, now_height = now.bottom - now.top;
+    Box all = fit_crop(crop, usual, now);
+    float zoom = fmaxf(now_height / usual_height, 0.75f * now_width / width);
+    if (zoom * width >= all.width) return all;
+    float middle = (crop[0] + crop[2]) / 2 - (usual[0] + usual[2]) / 2, spare = usual_height * zoom - now_height;
+    return (Box){(int)((now.left + now.right) / 2 + (middle - width / 2) * zoom),
+                 (int)(now.top + (crop[1] - usual[1]) * zoom - spare / 2), (int)(width * zoom), (int)(height * zoom)};
+}
+
 // averages rows down to a new width and swaps rows with columns so running it twice resizes both ways
 static float *shrink_rows(Pool *pool, const float *in, int width, int height, int channels, float from, float length,
                           int new_width)
