@@ -17,6 +17,7 @@
 #define GAME_SHADING 0.6f      // how far mirrors go towards the games own shading
 #define GAME_HAZE (11 / 255.f) // black never gets darker than this in game
 #define SHADOWED_REFLECTION 0.5f
+#define FAINT_REFLECTION 0.4f // how much is kept on parts that are not mirrors
 
 typedef struct {
     Vec3 right, up, back, eye;
@@ -174,7 +175,7 @@ static void get_colour(const Material *m, const Surface *s, float8 *colour, floa
     get_full_light(m, light);
     for (int j = 0; j < 3 && m->dyed == DYED; j++) {
         float8 dye = splat(1);
-        for (int k = 0; k < s->count; k++) dye[k] = fminf(1, s->uv[k][DYE_SLOT + j] / m->full_light);
+        for (int k = 0; k < s->count; k++) dye[k] = fminf(1, m->strength * s->uv[k][DYE_SLOT + j] / m->full_light);
         light[j] *= dye;
     }
     sample_layers(m, s->count, s->uv, &s->normal, textures);
@@ -197,8 +198,10 @@ static Lighting light_surface(const Scene *scene, const Surface *s, const float8
            flattened = max8(splat(0.3f), towards), graze;
     float8 edge_shine = (EDGE_SHINE_DARK + (1 - EDGE_SHINE_DARK) * min8(splat(1), base_shine * 50)) * EDGE_SHINE;
     for (int k = 0; k < 8; k++) graze[k] = grazing[(int)(towards[k] < 1 ? towards[k] * 1024 : 1024)];
+    // edges shine from the sky so not where they face the ground
+    float8 upwards = clamp8(0.6f + n.z);
     float8 sky_shine = base_shine * (1.04f - 0.572f * ROUGHNESS - 1.04f * graze) +
-                       edge_shine * max8(splat(0), 1.04f * graze + 0.022f * ROUGHNESS - 0.04f);
+                       edge_shine * upwards * max8(splat(0), 1.04f * graze + 0.022f * ROUGHNESS - 0.04f);
 
     // a round surface turns side on at its outline so flat triangles are bent to do the same for light from behind
     float8 rim;
@@ -377,8 +380,9 @@ static void shade(const Scene *scene, const Material *m, int count, const int *x
         // the scene already has a rim light so faint shine should not stack on it
         float rim = (light.shine[0][k] + light.shine[1][k] + light.shine[2][k]) / fmaxf(1e-4f, in[0] + in[1] + in[2]);
         float room = 1 - (1 - m->mirror) * fminf(1, rim * 1.5f), added = 0, full = 0;
+        float shown = m->halo ? 1 : FAINT_REFLECTION + (1 - FAINT_REFLECTION) * m->mirror;
         for (int j = 0; j < 3; j++) {
-            float extra = with[j][k] - without[j][k], v = out[j];
+            float extra = (with[j][k] - without[j][k]) * shown, v = out[j];
             v += (without[j][k] - v) * GAME_SHADING * m->mirror;
             v = clamp01(v + extra * room * (1 - v * (1 - m->mirror)));
             v += GAME_HAZE * m->mirror * (1 - v);

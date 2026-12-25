@@ -33,7 +33,8 @@ typedef struct {
     int highlight_only[2], swizzle[16];
     float registers[16], constants[16];
     float full_light, base_colour[3], tint[3];
-    float mirror; // share of its brightness that is reflections
+    float strength; // of colours that are not from a texture
+    float mirror;   // share of its brightness that is reflections
     Layer layers[MAX_LAYERS];
     Stage stages[MAX_STAGES];
 } Material;
@@ -178,9 +179,11 @@ static void read_material(Bytes b, int at, int version, const char *name, Materi
         read_stages(b, at + shader, m);
         m->full_light = find_full_light(m);
     }
+    // parts without textures are painted for half the light
+    m->strength = m->layer_count ? 1 : 0.5f;
     for (int i = 0; i < 3; i++) {
         m->base_colour[i] = m->dyed ? 128 / 255.f : read_u8(b, channel + 4 + i) / 255.f;
-        m->tint[i] = m->dyed || !m->uses_light ? 1 : fminf(1, m->base_colour[i] / m->full_light);
+        m->tint[i] = m->dyed || !m->uses_light ? 1 : fminf(1, m->strength * m->base_colour[i] / m->full_light);
     }
     m->simple = is_simple(m);
     for (int i = 0; i < m->layer_count; i++) m->reflects |= m->layers[i].projection != FROM_UV;

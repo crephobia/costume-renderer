@@ -228,10 +228,12 @@ static void draw_veils(Pool *pool, Scene *scene, const short *materials, Veil *v
         for (int at = 0; at < width * height; at++) {
             const Veil *veil = &veils[at * MAX_VEILS + layer];
             if (!shown[at]) continue;
-            float *to = out + at * 4,
-                  keep = scene->mesh->materials[materials[veil->triangle]].additive ? 1 : 1 - veil->alpha;
-            for (int j = 0; j < 3; j++) to[j] = fminf(1, to[j] * keep + sheet[at * 4 + j] * veil->alpha);
-            to[3] = fminf(1, to[3] * keep + veil->alpha);
+            float *to = out + at * 4, *colour = sheet + at * 4, hides = veil->alpha;
+            int additive = scene->mesh->materials[materials[veil->triangle]].additive;
+            for (int j = 0; j < 3; j++) to[j] = fminf(1, to[j] * (additive ? 1 : 1 - hides) + colour[j] * veil->alpha);
+            // added light only shows as much as it is bright
+            if (additive) hides *= fmaxf(colour[0], fmaxf(colour[1], colour[2]));
+            to[3] = to[3] * (1 - hides) + hides;
         }
     }
 }

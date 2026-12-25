@@ -165,10 +165,10 @@ INLINE void sample(const Texture *t, int wrap_u, int wrap_v, float u, float v, c
     float x = wrap(u, wrap_u) * t->width + 0.5f, y = wrap(v, wrap_v) * t->height + 0.5f;
     int left = (int)x - 1, top = (int)y - 1, right = left + 1, bottom = top + 1;
     float fx = x - 1 - left, fy = y - 1 - top;
-    if (left < 0) left = wrap_u ? t->width - 1 : 0;
-    if (top < 0) top = wrap_v ? t->height - 1 : 0;
-    if (right >= t->width) right = wrap_u ? 0 : t->width - 1;
-    if (bottom >= t->height) bottom = wrap_v ? 0 : t->height - 1;
+    if (left < 0) left = wrap_u == REPEAT ? t->width - 1 : 0;
+    if (top < 0) top = wrap_v == REPEAT ? t->height - 1 : 0;
+    if (right >= t->width) right = wrap_u == REPEAT ? 0 : t->width - 1;
+    if (bottom >= t->height) bottom = wrap_v == REPEAT ? 0 : t->height - 1;
 
     const uint8_t *a = t->pixels + (top * t->width + left) * 4, *b = t->pixels + (top * t->width + right) * 4;
     const uint8_t *c = t->pixels + (bottom * t->width + left) * 4, *d = t->pixels + (bottom * t->width + right) * 4;
