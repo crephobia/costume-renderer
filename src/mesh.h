@@ -467,9 +467,9 @@ static int is_omitted(const Actor *actor, const char *material)
 }
 
 enum { STICKER_TRIANGLES = 8 };
-#define STICKER_LIFT 0.06f
+#define STICKER_LIFT 0.03f
 
-// small flat pieces like eyes sit a little higher because the surface under them gets rounded
+// small solid pieces like eyes sit a little higher because the surface under them gets rounded
 static void lift_sticker(Mesh *mesh, int first_point)
 {
     Vec3 *at = mesh->positions + first_point, low = at[0], high = at[0];
@@ -522,6 +522,6 @@ static void add_model(Mesh *mesh, Costume *c, const Actor *actor, const Model *m
         make_room(pool, mesh, part->point_count + part->triangle_count * 3);
         place_points(mesh, actor, model, &posed, part, sticker, move);
         split_triangles(pool, mesh, part, first_point, first_material + part->material, (m->cull == 1) != mirrored);
-        if (part->triangle_count <= STICKER_TRIANGLES) lift_sticker(mesh, first_point);
+        if (part->triangle_count <= STICKER_TRIANGLES && !m->blend) lift_sticker(mesh, first_point);
     }
 }
