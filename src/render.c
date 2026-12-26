@@ -134,7 +134,7 @@ static void choose_tuning(Pose *pose, int tuned)
     static const Tuning usual = {0.689f, 0.457f, 2.49f, 0.8f, 1.04f, 0.979f, 1.11f}, none = {1, 1, 1, 1, 1, 1, 1};
     if (!tuned || !pose->tuning.contrast) pose->tuning = tuned ? usual : none;
     pose->tuning.green = tuned ? PLUS_GREEN : 1;
-    pose->tuning.fill = tuned ? 0.7f : 0;
+    pose->tuning.fill = tuned ? 1.5f : 0;
 }
 
 static void remove_rim_light(Pose *pose, const View *view)
@@ -193,6 +193,7 @@ static const char *render(Pool *pool, const char *path, const char *poses, const
     aim_reflections(&mesh, &view);
     measure_reflections(&mesh, view.back);
     find_see_through(&mesh);
+    find_open_sheets(&mesh);
     return make_pictures(pool, &mesh, pose, body, head, out, picture_sizes[size]);
 }
 

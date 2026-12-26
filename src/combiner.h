@@ -215,6 +215,8 @@ static void measure_reflections(Mesh *mesh, Vec3 towards_camera)
     }
 }
 
+#define LINING_GAP 0.006f
+
 static void find_see_through(Mesh *mesh)
 {
     float sum[MAX_MEASURED] = {0};
@@ -227,5 +229,38 @@ static void find_see_through(Mesh *mesh)
     }
     for (int i = 0; i < MAX_MEASURED; i++) {
         if (seen[i]) mesh->materials[i].see_through = mesh->materials[i].additive || sum[i] < 0.5f * seen[i];
+    }
+}
+
+// the game hides the inside of hair which leaves gaps next to faces but capes have a lining there
+static void find_open_sheets(Mesh *mesh)
+{
+    enum { SPOTS = 40 };
+    for (int id = 0; id < mesh->material_count; id++) {
+        Material *m = &mesh->materials[id];
+        if (!m->cutout || !m->shaded || m->additive || m->see_through || (m->cull != 1 && m->cull != 2)) continue;
+        int own = 0, tried = 0, lined = 0;
+        for (int i = 0; i < mesh->triangle_count; i++) own += mesh->materials_of[i] == id;
+        for (int i = 0, nth = 0; i < mesh->triangle_count; i++) {
+            if (mesh->materials_of[i] != id || nth++ % (own / SPOTS + 1)) continue;
+            const int *t = mesh->triangles + i * 3;
+            Vec3 middle = scale(add(add(mesh->positions[t[0]], mesh->positions[t[1]]), mesh->positions[t[2]]), 1 / 3.f);
+            Vec3 normal = cross(sub(mesh->positions[t[1]], mesh->positions[t[0]]),
+                                sub(mesh->positions[t[2]], mesh->positions[t[0]]));
+            tried++;
+            for (int k = 0; k < mesh->triangle_count; k++) {
+                const int *o = mesh->triangles + k * 3;
+                Vec3 gap =
+                    sub(scale(add(add(mesh->positions[o[0]], mesh->positions[o[1]]), mesh->positions[o[2]]), 1 / 3.f),
+                        middle);
+                if (dot(gap, gap) > LINING_GAP * LINING_GAP) continue;
+                Vec3 other = cross(sub(mesh->positions[o[1]], mesh->positions[o[0]]),
+                                   sub(mesh->positions[o[2]], mesh->positions[o[0]]));
+                if (dot(other, normal) >= 0) continue;
+                lined++;
+                break;
+            }
+        }
+        if (lined * 7 < tried) m->cull = 0;
     }
 }
