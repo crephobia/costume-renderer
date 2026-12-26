@@ -51,6 +51,7 @@ typedef struct {
     float headroom;                // how much pale surfaces dim so highlights show on them
     float pale_dim;                // and how much very pale parts do
     float ease_start, ease_colour; // where bright colours begin to ease off and how much colour they keep
+    float folds;
 } Tuning;
 
 // lines to use on top when a skin has this material
@@ -147,7 +148,7 @@ static int read_pose(const char *path, Pose *pose)
     while (fgets(line, sizeof line, file)) {
         int key_end = 0, name_end = 0;
         Name name;
-        float v[14] = {0};
+        float v[15] = {0};
         if (sscanf(line, "%31s%n", key, &key_end) != 1) continue;
         const char *values = line + key_end;
         if (sscanf(values, "%47s%n", name, &name_end) != 1) continue;
@@ -164,11 +165,12 @@ static int read_pose(const char *path, Pose *pose)
             parse_floats(values, &pose->ambient, 1);
         } else if (!strcmp(key, "tune")) {
             // the rest is for turning the light in front and comes with the real shape
-            int count = parse_floats(values, v, 14);
+            int count = parse_floats(values, v, 15);
             if (count >= 7) memcpy(&pose->tuning, v, 7 * sizeof(float));
-            if (count == 14) {
+            if (count >= 14) {
                 pose->front_turn = v[7], pose->front_rise = v[8], pose->real_shape = 1;
                 memcpy(&pose->tuning.fill, v + 9, 5 * sizeof(float));
+                pose->tuning.folds = count == 15 ? v[14] : 1;
             }
         } else if (!strcmp(key, "light") && pose->light_count < MAX_LIGHTS) {
             parse_floats(values, v, 9);

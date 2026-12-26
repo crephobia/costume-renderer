@@ -186,11 +186,11 @@ static Vec3 turn_light(Vec3 to, float turn, float rise)
 static void choose_tuning(Pose *pose, int tuned)
 {
     static const Tuning usual = {0.689f,     0.457f, 2.49f, 0.8f,  1.04f, 0.979f, 1.11f,
-                                 PLUS_GREEN, 1.5f,   0.3f,  0.45f, 0.8f,  0.85f},
-                        none = {1, 1, 1, 1, 1, 1, 1, 1, 0, 0.3f, 0, 0.8f, 0.85f};
+                                 PLUS_GREEN, 1.5f,   0.3f,  0.45f, 0.8f,  0.85f,  1},
+                        none = {1, 1, 1, 1, 1, 1, 1, 1, 0, 0.3f, 0, 0.8f, 0.85f, 1};
     Tuning *tuning = &pose->tuning;
     if (!tuned || !tuning->contrast) *tuning = tuned ? usual : none;
-    if (!pose->real_shape) memcpy(&tuning->fill, tuned ? &usual.fill : &none.fill, 5 * sizeof(float));
+    if (!pose->real_shape) memcpy(&tuning->fill, tuned ? &usual.fill : &none.fill, 6 * sizeof(float));
     tuning->green = tuned ? PLUS_GREEN : 1;
 }
 

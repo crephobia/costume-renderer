@@ -477,7 +477,7 @@ static void shade(const Scene *scene, const Material *m, int count, const int *x
     float8 bounced[3], sky = scene->is_first_pass ? splat(1) : get_open_sky(scene, &s, bounced);
     const Settings *settings = &scene->pose->settings;
     const Tuning *tuning = &scene->pose->tuning;
-    sky = max8(splat(0), 1 - settings->folds * (1 - sky));
+    sky = max8(splat(0), 1 - settings->folds * tuning->folds * (1 - sky));
     float8 pale = min8(colour[0], min8(colour[1], colour[2])), white = splat(0);
     if (settings->tuned && m->shaded) white = s.pale * s.pale * (3 - 2 * s.pale);
     Lighting light = light_surface(scene, &s, colour, sky, white);
