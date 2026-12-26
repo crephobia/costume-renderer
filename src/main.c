@@ -15,6 +15,7 @@
 static RenderSkin *render_skin;
 static const char *fighter, *out_folder;
 static PictureSize picture_size;
+static int tuned;
 static char poses[1024];
 static char **skins;
 static int skin_count, next_skin, failures;
@@ -49,7 +50,7 @@ static void *work(void *unused)
         if (i >= skin_count) return 0;
         char out[1024];
         get_output_name(skins[i], out, sizeof out);
-        const char *problem = render_skin(skins[i], poses, fighter, out, picture_size);
+        const char *problem = render_skin(skins[i], poses, fighter, out, picture_size, tuned);
         pthread_mutex_lock(&lock);
         if (problem) failures++;
         printf("%s: %s\n", skins[i] + get_folder_length(skins[i]), problem ? problem : "done");
@@ -148,12 +149,14 @@ static int run(int argc, char **argv)
             picture_size = LARGE;
         } else if (!strcmp(argv[i], "-hd")) {
             picture_size = HD;
+        } else if (!strcmp(argv[i], "-tuned")) {
+            tuned = 1;
         } else {
             skins[skin_count++] = argv[i];
         }
     }
     if (!skin_count) {
-        puts("usage: render [-large | -hd] [-o folder] [-f fighter] [-p poses] skin.pac ...");
+        puts("usage: render [-large | -hd] [-tuned] [-o folder] [-f fighter] [-p poses] skin.pac ...");
         return 2;
     }
 

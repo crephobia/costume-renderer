@@ -43,6 +43,11 @@ typedef struct {
     Face faces[MAX_FACES];
 } Actor;
 
+// all are multiplied so 1 changes nothing
+typedef struct {
+    float front, ambient, shine, colour, brightness, contrast;
+} Tuning;
+
 // lines to use on top when a skin has this material
 typedef struct {
     char file[1024];
@@ -54,6 +59,7 @@ typedef struct {
     float camera[12], focal, ambient;
     float crop[3][4], usual_body[4], usual_head[4];
     char prop[1024];
+    Tuning tuning;
     Light lights[MAX_LIGHTS];
     Actor actors[MAX_ACTORS];
     int other_count;
@@ -148,6 +154,8 @@ static int read_pose(const char *path, Pose *pose)
             pose->focal = v[12];
         } else if (!strcmp(key, "ambient")) {
             parse_floats(values, &pose->ambient, 1);
+        } else if (!strcmp(key, "tune")) {
+            if (parse_floats(values, v, 6) == 6) memcpy(&pose->tuning, v, sizeof pose->tuning);
         } else if (!strcmp(key, "light") && pose->light_count < MAX_LIGHTS) {
             parse_floats(values, v, 9);
             pose->lights[pose->light_count++] = (Light){{v[0], v[1], v[2]}, {v[3], v[4], v[5]}, v[6], v[7], v[8] > 0};

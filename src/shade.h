@@ -238,7 +238,7 @@ static Lighting light_surface(const Scene *scene, const Surface *s, const float8
     float8 tint[3];
     for (int j = 0; j < 3; j++) {
         tint[j] = 1 - SHINE_TINT + SHINE_TINT * colour[j] / (brightest + 0.002f);
-        result.diffuse[j] = pose->ambient * sky;
+        result.diffuse[j] = pose->ambient * pose->tuning.ambient * sky;
         result.shine[j] = result.diffuse[j] * sky_shine * tint[j];
     }
 
@@ -309,14 +309,15 @@ static Lighting light_surface(const Scene *scene, const Surface *s, const float8
 
         // shine from behind rolls off instead of clipping to white and sooner on dark surfaces
         float8 limit = 0.05f + 0.7f * brightest + RIM_LIMIT * rim;
-        const float strength[3] = {light->colour.x, light->colour.y, light->colour.z};
+        const float power = from_behind ? 1 : pose->tuning.front;
+        const float strength[3] = {light->colour.x * power, light->colour.y * power, light->colour.z * power};
         for (int j = 0; j < 3; j++) {
             float8 added = strength[j] * shine;
             if (from_behind) {
                 added *= boost;
                 added *= (tint[j] + (1 - tint[j]) * rim) / (1 + added / limit);
             } else {
-                added *= FRONT_SHINE;
+                added *= FRONT_SHINE * pose->tuning.shine;
             }
             result.diffuse[j] += strength[j] * diffuse;
             result.shine[j] += added;

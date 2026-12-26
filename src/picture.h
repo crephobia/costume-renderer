@@ -250,6 +250,22 @@ static uint8_t *cut_out(Pool *pool, const Picture *picture, Box part, Box box, f
     return out;
 }
 
+static uint8_t *adjust(uint8_t *pixels, int count, const Tuning *tuning)
+{
+    const float middle = 0.45f;
+    if (tuning->colour == 1 && tuning->brightness == 1 && tuning->contrast == 1) return pixels;
+    for (int i = 0; i < count; i++) {
+        uint8_t *p = pixels + i * 4;
+        float grey = fmaxf(1e-4f, (p[0] * 0.299f + p[1] * 0.587f + p[2] * 0.114f) / 255);
+        float wanted = middle * powf(grey / middle, tuning->contrast) * tuning->brightness;
+        for (int k = 0; k < 3; k++) {
+            float v = p[k] / 255.f * wanted / grey;
+            p[k] = clamp01(wanted + (v - wanted) * tuning->colour) * 255 + 0.5f;
+        }
+    }
+    return pixels;
+}
+
 // solid black and one pixel wide at the games size
 static uint8_t *add_outline(Pool *pool, uint8_t *in, int width, int height)
 {

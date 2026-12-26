@@ -96,16 +96,17 @@ static const char *make_pictures(Pool *pool, Mesh *mesh, const Pose *pose, Rect 
         return "its size makes no sense";
 
     int w = size.csp_width, h = size.csp_height;
+    const Tuning *tuning = &pose->tuning;
     Picture big = draw(pool, mesh, pose, 0, both, zoom, 450 * size.detail);
-    int written = write_png(pool, out, "csp", cut_out(pool, &big, csp, both, zoom, w, h), w, h);
+    int written = write_png(pool, out, "csp", adjust(cut_out(pool, &big, csp, both, zoom, w, h), w * h, tuning), w, h);
     w = size.bp_width, h = size.bp_height;
-    written &= write_png(pool, out, "bp", cut_out(pool, &big, bp, both, zoom, w, h), w, h);
+    written &= write_png(pool, out, "bp", adjust(cut_out(pool, &big, bp, both, zoom, w, h), w * h, tuning), w, h);
     if (mesh->head_count) {
         w = h = size.stc_side;
         zoom = size.detail * fminf(3, 224.f / stc.width);
         close_loose_ends(mesh);
         Picture icon = draw(pool, mesh, pose, 1, stc, zoom, 220 * size.detail);
-        uint8_t *cut = cut_out(pool, &icon, stc, stc, zoom, w, h);
+        uint8_t *cut = adjust(cut_out(pool, &icon, stc, stc, zoom, w, h), w * h, tuning);
         written &= write_png(pool, out, "stc", add_outline(pool, cut, w, h), w, h);
     }
     return written ? 0 : "could not write the pictures";
@@ -128,7 +129,7 @@ static void use_other_pose(const Costume *costume, Pose *pose)
 }
 
 static const char *render(Pool *pool, const char *path, const char *poses, const char *fighter, const char *out,
-                          PictureSize size)
+                          PictureSize size, int tuned)
 {
     Bytes skin = read_file(pool, path);
     if (skin.size < 32) return "could not read the file";
@@ -139,6 +140,7 @@ static const char *render(Pool *pool, const char *path, const char *poses, const
     read_costume(costume, skin, 0);
 
     use_other_pose(costume, pose);
+    if (!tuned || !pose->tuning.contrast) pose->tuning = (Tuning){1, 1, 1, 1, 1, 1};
 
     Model *models[MAX_ACTORS] = {0}, *prop = read_prop(pool, pose->prop);
     int triangles = prop ? prop->triangle_count : 0, materials = prop ? prop->material_count : 0;
@@ -175,10 +177,11 @@ static const char *render(Pool *pool, const char *path, const char *poses, const
     return make_pictures(pool, &mesh, pose, body, head, out, picture_sizes[size]);
 }
 
-const char *render_skin(const char *skin, const char *poses, const char *fighter, const char *out, PictureSize size)
+const char *render_skin(const char *skin, const char *poses, const char *fighter, const char *out, PictureSize size,
+                        int tuned)
 {
     Pool pool = {0};
-    const char *problem = render(&pool, skin, poses, fighter, out, size);
+    const char *problem = render(&pool, skin, poses, fighter, out, size, tuned);
     pool_free(&pool);
     return problem;
 }

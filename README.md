@@ -21,6 +21,8 @@ For bigger renders, add:
 - `-large` for 256x320, 192x224 and 64x64
 - `-hd` for 512x640, 384x448 and 128x128, meant for HD texture packs
 
+`-tuned` adjusts the lighting and colours to look closer to the original Project+ icons. It only changes some fighters.
+
 ## Building
 
 ### Windows
