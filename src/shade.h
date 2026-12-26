@@ -8,7 +8,7 @@
 #define EDGE_SHINE 1.5f        // extra shine at grazing angles
 #define EDGE_SHINE_DARK 0.5f   // how much of that black surfaces keep
 #define EDGE_SHINE_LIGHTS 0.7f // how much of it comes from the lights
-#define CREASE_DEPTH 0.7f      // how much folds dim the lights in front
+#define CREASE_DEPTH 0.35f     // how much folds dim the lights in front
 #define RIM_BOOST 5.0f         // lifts weak light from behind at the outline
 #define RIM_LIMIT 0.5f         // and stops strong light there from turning white
 #define RIM_WIDTH 1.8f
@@ -251,6 +251,7 @@ static Lighting light_surface(const Scene *scene, const Surface *s, const float8
         tint[j] = 1 - SHINE_TINT + SHINE_TINT * colour[j] / (brightest + 0.002f);
         result.diffuse[j] = pose->ambient * pose->tuning.ambient * sky;
         result.shine[j] = result.diffuse[j] * sky_shine * tint[j];
+        result.diffuse[j] *= 1 + pose->tuning.fill * (min8(brightest, splat(1)) - 0.3f);
     }
 
     for (int i = 0; i < pose->light_count; i++) {

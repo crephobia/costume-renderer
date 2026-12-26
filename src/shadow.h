@@ -1,7 +1,7 @@
 #pragma once
 #include "mesh.h"
 
-enum { MAX_SAMPLES = 24, PROBES = 6 };
+enum { MAX_SAMPLES = 24, PROBES = 6, COVER_SIDE = 6 };
 
 typedef struct {
     Vec3 x, y, to;
@@ -10,6 +10,15 @@ typedef struct {
     float *depth;
 } ShadowMap;
 
+typedef uint8_t Cover[COVER_SIDE][COVER_SIDE];
+
+// solid ones first and then the sheets
+typedef struct {
+    const int *triangles;
+    int solid, sheets;
+    const Cover *cover;
+} Casters;
+
 // each light is an area made of many small ones
 typedef struct {
     int count, probes[PROBES];
@@ -17,8 +26,10 @@ typedef struct {
     ShadowMap maps[MAX_SAMPLES];
 } AreaLight;
 
-static void draw_shadow_map(ShadowMap *map, const Mesh *mesh, const int *triangles, int count, Vec3 to, float *scratch)
+static void draw_shadow_map(ShadowMap *map, const Mesh *mesh, const Casters *casters, Vec3 to, int least_cover,
+                            float *scratch)
 {
+    const int *triangles = casters->triangles, count = casters->solid + casters->sheets;
     int size = map->size, points = mesh->point_count;
     float *u = scratch, *v = scratch + points, *d = scratch + points * 2;
     map->to = to;
@@ -68,6 +79,14 @@ static void draw_shadow_map(ShadowMap *map, const Mesh *mesh, const int *triangl
         float b_row = fx * b_dx + fy * b_dy, c_row = fx * c_dx + fy * c_dy, z_row = z0 + fx * z_dx + fy * z_dy;
         for (int y = from_y; y <= to_y; y++, b_row += b_dy, c_row += c_dy, z_row += z_dy) {
             float *row = map->depth + y * size;
+            for (int x = from_x; x <= to_x && i >= casters->solid; x++) {
+                float wb = b_row + b_dx * (x - from_x), wc = c_row + c_dx * (x - from_x),
+                      z = z_row + z_dx * (x - from_x);
+                if (wb < 0 || wc < 0 || wb + wc > 1 || z <= row[x]) continue;
+                int cb = min_int(COVER_SIDE - 1, wb * COVER_SIDE), cc = min_int(COVER_SIDE - 1, wc * COVER_SIDE);
+                if (casters->cover[i - casters->solid][cc][cb] > least_cover) row[x] = z;
+            }
+            if (i >= casters->solid) continue;
             wide wb = b_row + b_dx * ramp, wc = c_row + c_dx * ramp, z = z_row + z_dx * ramp;
             for (int x = from_x; x <= to_x; x += WIDE, wb += b_dx * WIDE, wc += c_dx * WIDE, z += z_dx * WIDE) {
                 wide old = load_wide(row + x), inside = min_wide(min_wide(wb, wc), 1 - wb - wc);
@@ -95,8 +114,7 @@ INLINE float8 look_up(const ShadowMap *map, Vec3x8 at, float8 bias, int lanes)
     return out;
 }
 
-static AreaLight *make_area_lights(Pool *pool, const Pose *pose, const Mesh *mesh, const int *triangles, int count,
-                                   int map_size)
+static AreaLight *make_area_lights(Pool *pool, const Pose *pose, const Mesh *mesh, const Casters *casters, int map_size)
 {
     AreaLight *areas = NEW(pool, AreaLight, pose->light_count);
     float *scratch = NEW(pool, float, mesh->point_count * 3 + 8);
@@ -118,8 +136,10 @@ static AreaLight *make_area_lights(Pool *pool, const Pose *pose, const Mesh *mes
             area->maps[k].depth = pool->shadow_maps[maps];
             // blender spreads shadow edges of small lights wider than the light itself
             Vec3 to = area->to[k], off_centre = sub(scale(to, 1 / dot(to, light->to)), light->to);
-            draw_shadow_map(&area->maps[k], mesh, triangles, count,
-                            unit(add(light->to, scale(off_centre, broad ? 1 : 2))), scratch);
+            // half clear hair stops half of the samples
+            int least_cover = 255 * ((k * 13 % area->count) + 0.5f) / area->count;
+            draw_shadow_map(&area->maps[k], mesh, casters, unit(add(light->to, scale(off_centre, broad ? 1 : 2))),
+                            least_cover, scratch);
         }
     }
     return areas;

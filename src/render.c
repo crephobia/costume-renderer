@@ -131,9 +131,10 @@ static void use_other_pose(const Costume *costume, Pose *pose)
 // fighters without their own values get what the others have in common
 static void choose_tuning(Pose *pose, int tuned)
 {
-    static const Tuning usual = {0.781f, 0.486f, 2.66f, 0.8f, 1.05f, 0.951f, 1.14f}, none = {1, 1, 1, 1, 1, 1, 1};
+    static const Tuning usual = {0.689f, 0.457f, 2.49f, 0.8f, 1.04f, 0.979f, 1.11f}, none = {1, 1, 1, 1, 1, 1, 1};
     if (!tuned || !pose->tuning.contrast) pose->tuning = tuned ? usual : none;
     pose->tuning.green = tuned ? PLUS_GREEN : 1;
+    pose->tuning.fill = tuned ? 0.7f : 0;
 }
 
 static void remove_rim_light(Pose *pose, const View *view)

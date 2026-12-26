@@ -43,9 +43,9 @@ typedef struct {
     Face faces[MAX_FACES];
 } Actor;
 
-// all are multiplied so 1 changes nothing
+// all are multiplied so 1 changes nothing and fill is extra light on pale surfaces
 typedef struct {
-    float front, side, ambient, shine, colour, brightness, contrast, green;
+    float front, side, ambient, shine, colour, brightness, contrast, green, fill;
 } Tuning;
 
 // lines to use on top when a skin has this material

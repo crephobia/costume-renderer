@@ -262,26 +262,38 @@ static void draw_veils(Pool *pool, Scene *scene, const short *materials, Veil *v
     }
 }
 
-// soft fur sheets let light through and hard edged ones only where they are clear
-static int casts_shadow(const Mesh *mesh, const Material *m, const int *triangle)
+// hair and fur only block light where their texture does so how solid each sheet is gets looked up beforehand
+static Casters find_shadow_casters(Pool *pool, const Mesh *mesh, const int *triangles, const short *materials,
+                                   int count)
 {
-    static const float spots[4][2] = {{0.33f, 0.33f}, {0.1f, 0.1f}, {0.8f, 0.1f}, {0.1f, 0.8f}};
-    if (m->see_through || m->floats) return 0;
-    if (!m->cutout) return 1;
-    float covered = 0;
-    for (int i = 0; i < 4; i++) covered += get_coverage(m, mesh, triangle, spots[i][0], spots[i][1]);
-    return covered >= (m->blend ? 3.8f : 1);
-}
-
-static const int *find_shadow_casters(Pool *pool, const Mesh *mesh, const int *triangles, const short *materials,
-                                      int *count)
-{
-    int *casters = NEW(pool, int, *count * 3), kept = 0;
-    for (int i = 0; i < *count; i++) {
-        const int *triangle = triangles + i * 3;
-        if (casts_shadow(mesh, &mesh->materials[materials[i]], triangle)) memcpy(casters + kept++ * 3, triangle, 12);
+    int solid = 0, sheets = 0;
+    for (int i = 0; i < count; i++) {
+        const Material *m = &mesh->materials[materials[i]];
+        if (m->see_through || m->floats) continue;
+        m->cutout ? sheets++ : solid++;
     }
-    *count = kept;
+    int *kept = NEW(pool, int, (solid + sheets) * 3 + 1);
+    Cover *cover = NEW_RAW(pool, Cover, sheets + 1);
+    Casters casters = {kept, solid, sheets, cover};
+    int next = 0, next_sheet = 0;
+    for (int i = 0; i < count; i++) {
+        const Material *m = &mesh->materials[materials[i]];
+        const int *triangle = triangles + i * 3;
+        if (m->see_through || m->floats) continue;
+        if (!m->cutout) {
+            memcpy(kept + next++ * 3, triangle, 12);
+            continue;
+        }
+        memcpy(kept + (solid + next_sheet) * 3, triangle, 12);
+        for (int y = 0; y < COVER_SIDE; y++) {
+            for (int x = 0; x < COVER_SIDE; x++) {
+                float b = (x + 0.5f) / COVER_SIDE, c = (y + 0.5f) / COVER_SIDE;
+                if (b + c > 1) b = 1 - b, c = 1 - c;
+                cover[next_sheet][y][x] = clamp01(get_coverage(m, mesh, triangle, b, c)) * 255;
+            }
+        }
+        next_sheet++;
+    }
     return casters;
 }
 
@@ -289,7 +301,7 @@ static Picture draw(Pool *pool, const Mesh *mesh, const Pose *pose, int head_onl
 {
     const int *triangles = head_only ? mesh->head_triangles : mesh->triangles;
     const short *materials = head_only ? mesh->head_materials : mesh->materials_of;
-    int count = head_only ? mesh->head_count : mesh->triangle_count, casters = count;
+    int count = head_only ? mesh->head_count : mesh->triangle_count;
     int width = (int)lrintf(box.width * zoom), height = (int)lrintf(box.height * zoom);
     Picture picture = {width, height, NEW(pool, float, width *height * 4), 0, 0};
     for (int i = 0; i < count && !head_only; i++) {
@@ -298,7 +310,7 @@ static Picture draw(Pool *pool, const Mesh *mesh, const Pose *pose, int head_onl
         if (!m->shaded && !m->painted && !picture.glow) picture.glow = NEW(pool, float, width *height * 3);
     }
 
-    const int *shadow_casters = find_shadow_casters(pool, mesh, triangles, materials, &casters);
+    Casters casters = find_shadow_casters(pool, mesh, triangles, materials, count);
     float *depth = NEW(pool, float, width *height);
     Hit *hits = NEW_RAW(pool, Hit, width * height);
     Scene scene = {
@@ -306,7 +318,7 @@ static Picture draw(Pool *pool, const Mesh *mesh, const Pose *pose, int head_onl
         .mesh = mesh,
         .triangles = triangles,
         .view = get_view(pose),
-        .areas = make_area_lights(pool, pose, mesh, shadow_casters, casters, shadow_size),
+        .areas = make_area_lights(pool, pose, mesh, &casters, shadow_size),
         .width = width,
         .height = height,
         .focal = pose->focal * pose->width * zoom,
