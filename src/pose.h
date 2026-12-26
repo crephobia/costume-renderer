@@ -44,9 +44,13 @@ typedef struct {
     Face faces[MAX_FACES];
 } Actor;
 
-// all are multiplied so 1 changes nothing and fill is extra light on pale surfaces
+// the first eight are multiplied so 1 changes nothing
 typedef struct {
-    float front, side, ambient, shine, colour, brightness, contrast, green, fill;
+    float front, side, ambient, shine, colour, brightness, contrast, green;
+    float fill;                    // extra light on pale surfaces
+    float headroom;                // how much pale surfaces dim so highlights show on them
+    float pale_dim;                // and how much very pale parts do
+    float ease_start, ease_colour; // where bright colours begin to ease off and how much colour they keep
 } Tuning;
 
 // lines to use on top when a skin has this material
@@ -62,6 +66,8 @@ typedef struct {
     float crop[3][4], usual_body[4], usual_head[4];
     char prop[1024];
     Tuning tuning;
+    float front_turn, front_rise; // in degrees
+    int real_shape;               // light the actual shape instead of the softer one stored in the skin
     Light lights[MAX_LIGHTS];
     Actor actors[MAX_ACTORS];
     int other_count;
@@ -141,7 +147,7 @@ static int read_pose(const char *path, Pose *pose)
     while (fgets(line, sizeof line, file)) {
         int key_end = 0, name_end = 0;
         Name name;
-        float v[13] = {0};
+        float v[14] = {0};
         if (sscanf(line, "%31s%n", key, &key_end) != 1) continue;
         const char *values = line + key_end;
         if (sscanf(values, "%47s%n", name, &name_end) != 1) continue;
@@ -157,7 +163,13 @@ static int read_pose(const char *path, Pose *pose)
         } else if (!strcmp(key, "ambient")) {
             parse_floats(values, &pose->ambient, 1);
         } else if (!strcmp(key, "tune")) {
-            if (parse_floats(values, v, 7) == 7) memcpy(&pose->tuning, v, 7 * sizeof(float));
+            // the rest is for turning the light in front and comes with the real shape
+            int count = parse_floats(values, v, 14);
+            if (count >= 7) memcpy(&pose->tuning, v, 7 * sizeof(float));
+            if (count == 14) {
+                pose->front_turn = v[7], pose->front_rise = v[8], pose->real_shape = 1;
+                memcpy(&pose->tuning.fill, v + 9, 5 * sizeof(float));
+            }
         } else if (!strcmp(key, "light") && pose->light_count < MAX_LIGHTS) {
             parse_floats(values, v, 9);
             pose->lights[pose->light_count++] = (Light){{v[0], v[1], v[2]}, {v[3], v[4], v[5]}, v[6], v[7], v[8] > 0};

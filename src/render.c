@@ -134,13 +134,64 @@ static void use_other_pose(const Costume *costume, Pose *pose)
     }
 }
 
+// normals from the triangles themselves and only smooth where the skin is
+static void find_real_shape(Pool *pool, Mesh *mesh)
+{
+    int points = mesh->point_count, size = 1;
+    while (size < points * 2) size *= 2;
+    int *taken = NEW(pool, int, size), *next = NEW(pool, int, points + 1), *first = NEW(pool, int, points + 1);
+    for (int i = 0; i < points; i++) {
+        uint32_t at = hash_position(mesh->positions[i]);
+        at ^= at >> 15;
+        while (taken[at &= size - 1] && !is_same_place(mesh->positions[taken[at] - 1], mesh->positions[i])) at++;
+        first[i] = taken[at] ? taken[at] - 1 : i;
+        if (!taken[at]) {
+            taken[at] = i + 1;
+            continue;
+        }
+        next[i] = next[first[i]];
+        next[first[i]] = i + 1;
+    }
+    Vec3 *sums = NEW(pool, Vec3, points + 1), *out = NEW(pool, Vec3, points + 1);
+    for (int i = 0; i < mesh->triangle_count; i++) {
+        const int *t = mesh->triangles + i * 3;
+        Vec3 p[3] = {mesh->positions[t[0]], mesh->positions[t[1]], mesh->positions[t[2]]};
+        Vec3 flat = cross(sub(p[1], p[0]), sub(p[2], p[0]));
+        float length = sqrtf(dot(flat, flat));
+        if (length < 1e-12f) continue;
+        for (int k = 0; k < 3; k++) {
+            Vec3 a = unit(sub(p[(k + 1) % 3], p[k])), b = unit(sub(p[(k + 2) % 3], p[k]));
+            float corner = acosf(fmaxf(-1, fminf(1, dot(a, b)))), side = dot(flat, mesh->normals[t[k]]) < 0 ? -1 : 1;
+            sums[t[k]] = add(sums[t[k]], scale(flat, side * corner / length));
+        }
+    }
+    for (int i = 0; i < points; i++) {
+        Vec3 sum = {0};
+        for (int k = first[i] + 1; k; k = next[k - 1]) {
+            if (dot(mesh->normals[k - 1], mesh->normals[i]) > 0.5f) sum = add(sum, sums[k - 1]);
+        }
+        out[i] = dot(sum, sum) > 1e-12f ? unit(sum) : mesh->normals[i];
+    }
+    memcpy(mesh->normals, out, points * sizeof *out);
+}
+
+static Vec3 turn_light(Vec3 to, float turn, float rise)
+{
+    const float degree = PI / 180;
+    float around = atan2f(to.y, to.x) + turn * degree, up = asinf(fmaxf(-1, fminf(1, to.z))) + rise * degree;
+    return vec3(cosf(around) * cosf(up), sinf(around) * cosf(up), sinf(up));
+}
+
 // fighters without their own values get what the others have in common
 static void choose_tuning(Pose *pose, int tuned)
 {
-    static const Tuning usual = {0.689f, 0.457f, 2.49f, 0.8f, 1.04f, 0.979f, 1.11f}, none = {1, 1, 1, 1, 1, 1, 1};
-    if (!tuned || !pose->tuning.contrast) pose->tuning = tuned ? usual : none;
-    pose->tuning.green = tuned ? PLUS_GREEN : 1;
-    pose->tuning.fill = tuned ? 1.5f : 0;
+    static const Tuning usual = {0.689f,     0.457f, 2.49f, 0.8f,  1.04f, 0.979f, 1.11f,
+                                 PLUS_GREEN, 1.5f,   0.3f,  0.45f, 0.8f,  0.85f},
+                        none = {1, 1, 1, 1, 1, 1, 1, 1, 0, 0.3f, 0, 0.8f, 0.85f};
+    Tuning *tuning = &pose->tuning;
+    if (!tuned || !tuning->contrast) *tuning = tuned ? usual : none;
+    if (!pose->real_shape) memcpy(&tuning->fill, tuned ? &usual.fill : &none.fill, 5 * sizeof(float));
+    tuning->green = tuned ? PLUS_GREEN : 1;
 }
 
 static void apply_settings(Pose *pose, const Settings *settings, const View *view)
@@ -157,7 +208,10 @@ static void apply_settings(Pose *pose, const Settings *settings, const View *vie
     int kept = 0;
     for (int i = 0; i < pose->light_count; i++) {
         Light light = pose->lights[i];
-        if (dot(light.to, view->back) < 0) light.colour = scale(light.colour, settings->rim_light);
+        if (dot(light.to, view->back) < 0)
+            light.colour = scale(light.colour, settings->rim_light);
+        else if (light.casts_shadow && settings->tuned)
+            light.to = turn_light(light.to, pose->front_turn, pose->front_rise);
         if (light.colour.x > 0) pose->lights[kept++] = light;
     }
     pose->light_count = kept;
@@ -200,6 +254,7 @@ static const char *render(Pool *pool, const char *path, const char *poses, const
     close_seams(pool, &mesh);
     extend_texture_edges(pool, &mesh);
     if (settings->tuned) find_pale_parts(pool, &mesh);
+    if (settings->tuned && pose->real_shape) find_real_shape(pool, &mesh);
     if (settings->size == HD) split_again(pool, &mesh);
     Rect body = get_bounds(&mesh, pose, 0), head = mesh.head_count ? get_bounds(&mesh, pose, 1) : body;
     if (prop) {

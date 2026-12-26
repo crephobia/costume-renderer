@@ -17,14 +17,10 @@
 #define GAME_SHADING 0.6f      // how far mirrors go towards the games own shading
 #define GAME_HAZE (11 / 255.f) // black never gets darker than this in game
 #define SHADOWED_REFLECTION 0.5f
-#define SHINE_TINT 0.9f    // how much shine picks up the colour of the surface
-#define FRONT_SHINE 1.5f   // highlights from the lights in front
-#define PALE_HEADROOM 0.3f // how much pale surfaces dim so highlights show on them
-#define PALE_START 0.55f   // surfaces lighter than normal skin get less light
+#define SHINE_TINT 0.9f  // how much shine picks up the colour of the surface
+#define FRONT_SHINE 1.5f // highlights from the lights in front
+#define PALE_START 0.55f // surfaces lighter than normal skin get less light
 #define PALE_RANGE 0.3f
-#define PALE_DIM 0.45f
-#define BRIGHT_START 0.8f     // where bright colours begin to ease off
-#define BRIGHT_COLOUR 0.85f   // how much colour they keep instead of burning out to white
 #define GLOW_START 0.7f       // unlit parts darker than this do not glow
 #define FAINT_REFLECTION 0.4f // how much is kept on parts that are not mirrors
 
@@ -443,7 +439,7 @@ static void shade_like_game(const Scene *scene, const Material *m, const Surface
 }
 
 // linear light to the pictures final brightness
-static void tone_map(const float *surface, const float *shine, float *out)
+static void tone_map(const Tuning *tuning, const float *surface, const float *shine, float *out)
 {
     float in[3] = {surface[0] + shine[0], surface[1] + shine[1], surface[2] + shine[2]};
     float top = fmaxf(in[0], fmaxf(in[1], in[2])), gain = 0;
@@ -455,11 +451,12 @@ static void tone_map(const float *surface, const float *shine, float *out)
         gain = 2 * powf(top, -0.1f);
     }
     // only the surface eases off so highlights stay as bright as they are
-    float peak = fmaxf(surface[0], fmaxf(surface[1], surface[2])) * gain, room = 1 - BRIGHT_START, eased = 1;
-    if (peak > BRIGHT_START) eased = (BRIGHT_START + room * (1 - expf((BRIGHT_START - peak) / room))) / peak;
+    float peak = fmaxf(surface[0], fmaxf(surface[1], surface[2])) * gain, room = 1 - tuning->ease_start, eased = 1;
+    if (peak > tuning->ease_start)
+        eased = (tuning->ease_start + room * (1 - expf((tuning->ease_start - peak) / room))) / peak;
     for (int j = 0; j < 3; j++) {
         float burnt = fminf(1, in[j] * gain), kept = fminf(1, (surface[j] * eased + shine[j]) * gain);
-        out[j] = srgb[(int)((burnt + (kept - burnt) * BRIGHT_COLOUR) * 4096 + 0.5f)];
+        out[j] = srgb[(int)((burnt + (kept - burnt) * tuning->ease_colour) * 4096 + 0.5f)];
     }
 }
 
@@ -479,9 +476,10 @@ static void shade(const Scene *scene, const Material *m, int count, const int *x
     get_colour(m, &s, colour, glow);
     float8 bounced[3], sky = scene->is_first_pass ? splat(1) : get_open_sky(scene, &s, bounced);
     const Settings *settings = &scene->pose->settings;
+    const Tuning *tuning = &scene->pose->tuning;
     sky = max8(splat(0), 1 - settings->folds * (1 - sky));
     float8 pale = min8(colour[0], min8(colour[1], colour[2])), white = splat(0);
-    if (scene->pose->tuning.fill > 0 && m->shaded) white = s.pale * s.pale * (3 - 2 * s.pale);
+    if (settings->tuned && m->shaded) white = s.pale * s.pale * (3 - 2 * s.pale);
     Lighting light = light_surface(scene, &s, colour, sky, white);
     if (scene->is_first_pass) {
         for (int k = 0; k < count && m->shaded; k++) {
@@ -492,14 +490,15 @@ static void shade(const Scene *scene, const Material *m, int count, const int *x
     }
     for (int j = 0; j < 3; j++) light.diffuse[j] += bounced[j] * settings->bounce_light;
     for (int j = 0; j < 3; j++)
-        total[j] = colour[j] * (1 - PALE_HEADROOM * pale * (1 - white)) * (1 - PALE_DIM * white) * light.diffuse[j];
+        total[j] =
+            colour[j] * (1 - tuning->headroom * pale * (1 - white)) * (1 - tuning->pale_dim * white) * light.diffuse[j];
     if (m->reflects || (!m->shaded && !m->simple)) shade_like_game(scene, m, &s, sky, light.front, with, without);
 
     for (int k = 0; k < count; k++) {
         int at = y[k] * scene->width + x[k];
         float *out = scene->out + at * 4, surface[3] = {total[0][k], total[1][k], total[2][k]};
         const float shine[3] = {light.shine[0][k], light.shine[1][k], light.shine[2][k]};
-        tone_map(surface, shine, out);
+        tone_map(tuning, surface, shine, out);
         out[3] = 1;
         for (int j = 0; j < 3; j++) {
             if (m->shaded) {
