@@ -23,6 +23,8 @@ For bigger renders, add:
 
 `-tuned` adjusts the lighting and colours to look closer to the original Project+ icons. It only changes some fighters.
 
+`-norim` turns off the light from behind.
+
 ## Building
 
 ### Windows

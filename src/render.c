@@ -128,8 +128,17 @@ static void use_other_pose(const Costume *costume, Pose *pose)
     }
 }
 
+static void remove_rim_light(Pose *pose, const View *view)
+{
+    int kept = 0;
+    for (int i = 0; i < pose->light_count; i++) {
+        if (dot(pose->lights[i].to, view->back) >= 0) pose->lights[kept++] = pose->lights[i];
+    }
+    pose->light_count = kept;
+}
+
 static const char *render(Pool *pool, const char *path, const char *poses, const char *fighter, const char *out,
-                          PictureSize size, int tuned)
+                          PictureSize size, int tuned, int rim_light)
 {
     Bytes skin = read_file(pool, path);
     if (skin.size < 32) return "could not read the file";
@@ -171,6 +180,7 @@ static const char *render(Pool *pool, const char *path, const char *poses, const
         add_model(&mesh, costume, still, prop, 0);
     }
     View view = get_view(pose);
+    if (!rim_light) remove_rim_light(pose, &view);
     aim_reflections(&mesh, &view);
     measure_reflections(&mesh, view.back);
     find_see_through(&mesh);
@@ -178,10 +188,10 @@ static const char *render(Pool *pool, const char *path, const char *poses, const
 }
 
 const char *render_skin(const char *skin, const char *poses, const char *fighter, const char *out, PictureSize size,
-                        int tuned)
+                        int tuned, int rim_light)
 {
     Pool pool = {0};
-    const char *problem = render(&pool, skin, poses, fighter, out, size, tuned);
+    const char *problem = render(&pool, skin, poses, fighter, out, size, tuned, rim_light);
     pool_free(&pool);
     return problem;
 }
