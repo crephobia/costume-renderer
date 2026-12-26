@@ -17,10 +17,12 @@
 #define GAME_SHADING 0.6f      // how far mirrors go towards the games own shading
 #define GAME_HAZE (11 / 255.f) // black never gets darker than this in game
 #define SHADOWED_REFLECTION 0.5f
-#define SHINE_TINT 0.9f       // how much shine picks up the colour of the surface
-#define FRONT_SHINE 1.5f      // highlights from the lights in front
-#define PALE_HEADROOM 0.3f    // how much pale surfaces dim so highlights show on them
-#define PALE_START 0.4f       // surfaces paler than normal skin get less light
+#define SHINE_TINT 0.9f    // how much shine picks up the colour of the surface
+#define FRONT_SHINE 1.5f   // highlights from the lights in front
+#define PALE_HEADROOM 0.3f // how much pale surfaces dim so highlights show on them
+#define PALE_START 0.55f   // surfaces lighter than normal skin get less light
+#define PALE_RANGE 0.3f
+#define PALE_DIM 0.45f
 #define BRIGHT_START 0.8f     // where bright colours begin to ease off
 #define BRIGHT_COLOUR 0.85f   // how much colour they keep instead of burning out to white
 #define GLOW_START 0.7f       // unlit parts darker than this do not glow
@@ -53,7 +55,7 @@ typedef struct {
     int count, lanes, x[8], y[8];
     float uv[8][UV_SLOTS];
     Vec3x8 shadow_point, normal, view_normal, to_eye;
-    float8 inverse_depth, facing;
+    float8 inverse_depth, facing, pale;
 } Surface;
 
 typedef struct {
@@ -104,6 +106,8 @@ INLINE void gather(const Scene *scene, int uv_slots, int count, const int *x, co
         s->x[k] = x[from];
         s->y[k] = y[from];
         s->inverse_depth[k] = depth[y[from] * scene->width + x[from]];
+        s->pale[k] =
+            mesh->uvs[t[0]][PALE_SLOT] * w[0] + mesh->uvs[t[1]][PALE_SLOT] * w[1] + mesh->uvs[t[2]][PALE_SLOT] * w[2];
         for (int j = 0; k < count && j < uv_slots; j++) {
             s->uv[k][j] = mesh->uvs[t[0]][j] * w[0] + mesh->uvs[t[1]][j] * w[1] + mesh->uvs[t[2]][j] * w[2];
         }
@@ -204,6 +208,75 @@ static void get_colour(const Material *m, const Surface *s, float8 *colour, floa
         if (m->uses_light) glow[j] = min8(lit[j], unlit[j]);
         colour[j] = lit[j] - glow[j];
         for (int k = 0; k < s->count; k++) colour[j][k] = to_linear(colour[j][k]);
+    }
+}
+
+typedef struct {
+    float light, weight;
+} Paleness;
+
+// pale parts need less light to keep their detail and it is evened out so lines drawn on them get the same
+static void find_pale_parts(Pool *pool, Mesh *mesh)
+{
+    enum { SPOTS = 7, PASSES = 12 };
+    static const float spots[SPOTS][2] = {{0.33f, 0.33f}, {0.1f, 0.1f},  {0.8f, 0.1f}, {0.1f, 0.8f},
+                                          {0.45f, 0.45f}, {0.45f, 0.1f}, {0.1f, 0.45f}};
+    int points = mesh->point_count, triangles = mesh->triangle_count, size = 1;
+    while (size < points * 2) size *= 2;
+    int *taken = NEW(pool, int, size), *same = NEW(pool, int, points + 1);
+    for (int i = 0; i < points; i++) {
+        uint32_t at = hash_position(mesh->positions[i]);
+        at ^= at >> 15;
+        while (taken[at &= size - 1] && !is_same_place(mesh->positions[taken[at] - 1], mesh->positions[i])) at++;
+        if (!taken[at]) taken[at] = i + 1;
+        same[i] = taken[at] - 1;
+    }
+
+    Paleness *of = NEW(pool, Paleness, triangles + 1), *at_point = NEW(pool, Paleness, points + 1);
+    float *areas = NEW(pool, float, triangles + 1), *around = NEW(pool, float, points + 1);
+    for (int i = 0; i < triangles; i++) {
+        const Material *m = &mesh->materials[mesh->materials_of[i]];
+        const int *t = mesh->triangles + i * 3;
+        if (!m->shaded || m->additive) continue;
+        Surface s = {.count = SPOTS, .normal = spread(mesh->normals[t[0]])};
+        for (int k = 0; k < SPOTS; k++) {
+            float b = spots[k][0], c = spots[k][1];
+            for (int j = 0; j < UV_SLOTS; j++)
+                s.uv[k][j] = mesh->uvs[t[0]][j] * (1 - b - c) + mesh->uvs[t[1]][j] * b + mesh->uvs[t[2]][j] * c;
+        }
+        float8 colour[3], glow[3];
+        get_colour(m, &s, colour, glow);
+        float light = 0;
+        for (int k = 0; k < SPOTS; k++)
+            light += (colour[0][k] * 0.2126f + colour[1][k] * 0.7152f + colour[2][k] * 0.0722f) / SPOTS;
+        // pale spots between dark ones still count as pale
+        of[i].weight = light * light + 1e-4f;
+        of[i].light = light * of[i].weight;
+        Vec3 a = mesh->positions[t[0]];
+        Vec3 across = cross(sub(mesh->positions[t[1]], a), sub(mesh->positions[t[2]], a));
+        areas[i] = sqrtf(dot(across, across));
+        for (int k = 0; k < 3; k++) around[same[t[k]]] += areas[i];
+    }
+    for (int pass = 0; pass < PASSES; pass++) {
+        for (int i = 0; pass && i < triangles; i++) {
+            of[i] = (Paleness){0};
+            for (int k = 0; k < 3; k++) {
+                const Paleness *corner = &at_point[same[mesh->triangles[i * 3 + k]]];
+                of[i].light += corner->light / 3;
+                of[i].weight += corner->weight / 3;
+            }
+        }
+        memset(at_point, 0, sizeof *at_point * points);
+        for (int i = 0; i < triangles * 3; i++) {
+            int point = same[mesh->triangles[i]];
+            float share = areas[i / 3] / (around[point] + 1e-12f);
+            at_point[point].light += of[i / 3].light * share;
+            at_point[point].weight += of[i / 3].weight * share;
+        }
+    }
+    for (int i = 0; i < points; i++) {
+        const Paleness *here = &at_point[same[i]];
+        mesh->uvs[i][PALE_SLOT] = clamp01((here->light / (here->weight + 1e-12f) - PALE_START) / PALE_RANGE);
     }
 }
 
@@ -408,14 +481,7 @@ static void shade(const Scene *scene, const Material *m, int count, const int *x
     const Settings *settings = &scene->pose->settings;
     sky = max8(splat(0), 1 - settings->folds * (1 - sky));
     float8 pale = min8(colour[0], min8(colour[1], colour[2])), white = splat(0);
-    if (scene->pose->tuning.fill > 0 && m->shaded) {
-        float8 top = max8(colour[0], max8(colour[1], colour[2])) + 1e-4f;
-        white = clamp8((pale - PALE_START) / 0.4f);
-        // pale skin and hair lean red and keep their tint while true whites only dim
-        float8 tinted = white * clamp8(((colour[0] - max8(colour[1], colour[2])) / top - 0.04f) / 0.06f);
-        for (int j = 0; j < 3; j++) colour[j] *= (1 - 0.1f * white) * (1 - tinted + tinted * colour[j] / top);
-        pale = min8(colour[0], min8(colour[1], colour[2]));
-    }
+    if (scene->pose->tuning.fill > 0 && m->shaded) white = s.pale * s.pale * (3 - 2 * s.pale);
     Lighting light = light_surface(scene, &s, colour, sky, white);
     if (scene->is_first_pass) {
         for (int k = 0; k < count && m->shaded; k++) {
@@ -425,7 +491,8 @@ static void shade(const Scene *scene, const Material *m, int count, const int *x
         return;
     }
     for (int j = 0; j < 3; j++) light.diffuse[j] += bounced[j] * settings->bounce_light;
-    for (int j = 0; j < 3; j++) total[j] = colour[j] * (1 - PALE_HEADROOM * pale) * light.diffuse[j];
+    for (int j = 0; j < 3; j++)
+        total[j] = colour[j] * (1 - PALE_HEADROOM * pale * (1 - white)) * (1 - PALE_DIM * white) * light.diffuse[j];
     if (m->reflects || (!m->shaded && !m->simple)) shade_like_game(scene, m, &s, sky, light.front, with, without);
 
     for (int k = 0; k < count; k++) {

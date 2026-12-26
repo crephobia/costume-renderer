@@ -3,8 +3,8 @@
 
 enum { MAX_NODES = 65536, MAX_ARRAYS = 512, MAX_PARTS = 1024 };
 
-// the last three uv slots carry the colour painted on the point
-enum { UV_SLOTS = 16, DYE_SLOT = 13 };
+// the last uv slots carry the colour painted on the point and how pale it is around there
+enum { UV_SLOTS = 17, DYE_SLOT = 13, PALE_SLOT = 16 };
 
 typedef struct {
     const char *name;
