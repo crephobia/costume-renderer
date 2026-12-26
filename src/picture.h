@@ -7,6 +7,7 @@ typedef struct {
 
 #define BLOOM_TIGHT 0.7f
 #define BLOOM_WIDE 0.5f
+#define SPREAD_STEPS 4
 #define BLOOM_LARGEST 0.12f
 
 static Rect get_bounds(const Mesh *mesh, const Pose *pose, int head_only)
@@ -174,6 +175,30 @@ static void add_bloom(Pool *pool, const Picture *picture, Rect from, float *pixe
     }
 }
 
+// games blend in the colour of invisible pixels when they stretch a picture so black ones leave a dark line
+static void spread_colour(Pool *pool, uint8_t *out, int width, int height)
+{
+    uint8_t *step = NEW(pool, uint8_t, width * height);
+    for (int i = 0; i < width * height; i++) step[i] = out[i * 4 + 3] > 0;
+    for (int pass = 1; pass <= SPREAD_STEPS; pass++) {
+        for (int i = 0; i < width * height; i++) {
+            if (step[i]) continue;
+            int x = i % width, y = i / width, sum[3] = {0}, count = 0;
+            for (int v = max_int(0, y - 1); v <= min_int(height - 1, y + 1); v++) {
+                for (int u = max_int(0, x - 1); u <= min_int(width - 1, x + 1); u++) {
+                    int from = v * width + u;
+                    if (!step[from] || step[from] > pass) continue;
+                    for (int k = 0; k < 3; k++) sum[k] += out[from * 4 + k];
+                    count++;
+                }
+            }
+            if (!count) continue;
+            for (int k = 0; k < 3; k++) out[i * 4 + k] = sum[k] / count;
+            step[i] = pass + 1;
+        }
+    }
+}
+
 static uint8_t *cut_out(Pool *pool, const Picture *picture, Box part, Box box, float zoom, int width, int height)
 {
     Rect from = {(part.x - box.x) * zoom, (part.y - box.y) * zoom};
@@ -198,6 +223,7 @@ static uint8_t *cut_out(Pool *pool, const Picture *picture, Box part, Box box, f
         for (int k = 0; k < 3; k++) out[i * 4 + k] = (fmaxf(0, fminf(alpha, p[k])) + glow) / full * 255 + 0.5f;
         out[i * 4 + 3] = full * 255 + 0.5f;
     }
+    spread_colour(pool, out, width, height);
     return out;
 }
 
