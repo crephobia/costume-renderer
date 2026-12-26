@@ -87,9 +87,16 @@ static Veil *find_surfaces(Pool *pool, const Scene *scene, const Projected *p, c
     const Mesh *mesh = scene->mesh;
     int width = scene->width, height = scene->height;
     Veil *veils = 0;
-    for (int n = 0; n < count; n++) {
+    short *inside = 0;
+    for (int i = 0; i < mesh->material_count && !inside; i++) {
+        if (mesh->materials[i].opened) inside = NEW(pool, short, width *height);
+    }
+    // the front of a torn edge wins over its own inside so those fronts get a second go
+    for (int n = 0, again = 0; n < count || (!again && inside); n++) {
+        if (n == count) n = 0, again = 1;
         const int *t = scene->triangles + n * 3;
         const Material *m = &mesh->materials[materials[n]];
+        if (again && !m->opened) continue;
         const float inverse[3] = {p->inverse_depth[t[0]], p->inverse_depth[t[1]], p->inverse_depth[t[2]]};
         if (inverse[0] < 0 || inverse[1] < 0 || inverse[2] < 0) continue;
         float x0 = p->x[t[0]], y0 = p->y[t[0]], x1 = p->x[t[1]] - x0, y1 = p->y[t[1]] - y0, x2 = p->x[t[2]] - x0,
@@ -98,8 +105,8 @@ static Veil *find_surfaces(Pool *pool, const Scene *scene, const Projected *p, c
         int one_sided = m->cull == 1 || m->cull == 2;
         if (fabsf(area) < 1e-6f || (one_sided && area < 0)) continue;
 
-        // the front of a torn edge wins over its own inside
-        float yield = m->opened && area < 0 ? INSIDE_YIELD : 0;
+        int is_back = m->opened && area < 0;
+        if (again && is_back) continue;
         const float head[3] = {mesh->head_weight[t[0]], mesh->head_weight[t[1]], mesh->head_weight[t[2]]};
         int crosses_neck = head_only && fminf(head[0], fminf(head[1], head[2])) < 0.5f;
         int left = max_int(0, (int)ceilf(x0 + fminf(0, fminf(x1, x2)) - 0.5f)),
@@ -115,8 +122,9 @@ static Veil *find_surfaces(Pool *pool, const Scene *scene, const Projected *p, c
                 continue;
             for (int k = (int)ceilf(from); k <= (int)to; k++) {
                 float b = b_row + b_dx * k, c = c_row + c_dx * k, full = inverse[0] + b * z1 + c * z2;
-                float q = full - yield * full * full;
                 int at = y * width + left + k;
+                if (again && inside[at] != materials[n] + 1) continue;
+                float q = again ? full + INSIDE_YIELD * full * full : full;
                 if (q <= depth[at]) continue;
                 b *= inverse[1] / full;
                 c *= inverse[2] / full;
@@ -125,11 +133,17 @@ static Veil *find_surfaces(Pool *pool, const Scene *scene, const Projected *p, c
                     float alpha = get_coverage(m, mesh, t, b, c);
                     if (alpha < 0.02f) continue;
                     if (alpha < 0.97f || m->additive) {
+                        if (is_back) inside[at] = materials[n] + 1;
                         if (!veils) veils = NEW(pool, Veil, width * height * MAX_VEILS);
+                        for (int i = 0; i < MAX_VEILS && again; i++) {
+                            Veil *old = &veils[at * MAX_VEILS + i];
+                            if (old->triangle == n) old->inverse_depth = 0;
+                        }
                         keep_veil(mesh, materials, veils + at * MAX_VEILS, (Veil){q, b, c, alpha, n});
                         continue;
                     }
                 }
+                if (inside && !again) inside[at] = is_back ? materials[n] + 1 : 0;
                 depth[at] = q;
                 hits[at] = (Hit){n, b, c};
             }
