@@ -514,6 +514,46 @@ static int is_omitted(const Actor *actor, const char *material)
     return 0;
 }
 
+static int is_blank(const Texture *t)
+{
+    for (int i = 4; i < t->width * t->height * 4; i++) {
+        if (abs(t->pixels[i] - t->pixels[i & 3]) > 40) return 0;
+    }
+    return 1;
+}
+
+static int has_same_edge(const Texture *a, const Texture *b)
+{
+    if (a->width != b->width || a->height != b->height) return 0;
+    int total = 0, count = 0;
+    for (int y = 0; y < a->height; y++) {
+        int step = y == 0 || y == a->height - 1 ? 1 : max_int(1, a->width - 1);
+        for (int x = 0; x < a->width; x += step, count++) {
+            const uint8_t *p = a->pixels + (y * a->width + x) * 4, *q = b->pixels + (y * a->width + x) * 4;
+            if (!p[3] && !q[3]) continue;
+            for (int k = 0; k < 4; k++) total += abs(p[k] - q[k]);
+        }
+    }
+    return total <= count * 24;
+}
+
+// a skin keeps its own face when the other mouth or brows would not match it
+static void swap_faces(Costume *c, const Actor *actor, Material *materials, int count)
+{
+    for (int i = 0; i < actor->swap_count; i++) {
+        const Texture *normal = find_texture(c, actor->swaps[i].normal), *posed = find_texture(c, actor->swaps[i].posed);
+        if (!normal || !posed || is_blank(normal) || !has_same_edge(normal, posed)) return;
+    }
+    for (int i = 0; i < actor->swap_count; i++) {
+        for (int k = 0; k < count; k++) {
+            for (int n = 0; n < materials[k].layer_count; n++) {
+                Layer *layer = &materials[k].layers[n];
+                if (!strcmp(layer->texture_name, actor->swaps[i].normal)) layer->texture_name = actor->swaps[i].posed;
+            }
+        }
+    }
+}
+
 static void add_model(Mesh *mesh, Costume *c, const Actor *actor, const Model *model, int number)
 {
     Pool *pool = c->pool;
@@ -522,6 +562,7 @@ static void add_model(Mesh *mesh, Costume *c, const Actor *actor, const Model *m
     memcpy(materials, model->materials, model->material_count * sizeof(Material));
     mesh->material_count += model->material_count;
     aim_eyes(actor, materials, model->material_count);
+    swap_faces(c, actor, materials, model->material_count);
     if (actor->paint_count) use_costume_colours(c, materials, model->material_count, number);
 
     const float *p = actor->placement;

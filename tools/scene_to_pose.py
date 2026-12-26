@@ -10,7 +10,7 @@ import numpy as np
 from mathutils import Matrix, Vector
 
 AMBIENT = 0.112805  # matches the grey world every csproject scene has
-MODEL_LINES = ("other", "know", "nth", "omit", "hide", "face", "look", "paint", "loose")
+MODEL_LINES = ("other", "know", "nth", "omit", "hide", "face", "swap", "look", "paint", "loose")
 
 
 def format_numbers(values, digits=5):

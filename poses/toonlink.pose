@@ -12,6 +12,8 @@ usual body 775.4 497.1 1259.2 1225.5
 usual head 847.5 497.1 1142.8 755.1
 model 0.24967 0 -0.01287 0 -0.01287 0 -0.24967 0 0 0.25 0 0
 head HeadN
+swap FitToonLink_mayuh.0 FitToonLink_mayuh.5
+swap FitToonLink_mouth.0 FitToonLink_mouth.8
 hide 1
 hide 79
 hide 81

@@ -36,12 +36,13 @@ typedef struct {
 typedef struct {
     float placement[12];
     Name head_bone;
-    int bone_count, hide_count, omit_count, know_count, paint_count, look_count, face_count, loose_count, nth;
+    int bone_count, hide_count, omit_count, know_count, paint_count, look_count, face_count, loose_count, swap_count, nth;
     PoseBone bones[256];
     Name hide[64], omit[32], know[4], loose[8];
     Paint paints[8];
     Look looks[16];
     Face faces[MAX_FACES];
+    Face swaps[MAX_FACES]; // textures
 } Actor;
 
 // the first eight are multiplied so 1 changes nothing
@@ -114,6 +115,11 @@ static void read_actor_line(Actor *actor, const char *key, const char *name, con
         look->layer = v[0];
         memcpy(look->scale, v + 1, 8);
         memcpy(look->move, v + 3, 8);
+    } else if (!strcmp(key, "swap") && actor->swap_count < MAX_FACES) {
+        Face *swap = &actor->swaps[actor->swap_count];
+        if (sscanf(rest, "%47s", swap->posed) < 1) return;
+        strcpy(swap->normal, name);
+        actor->swap_count++;
     } else if (!strcmp(key, "face") && actor->face_count < MAX_FACES) {
         Face *face = &actor->faces[actor->face_count];
         if (sscanf(rest, "%47s", face->posed) < 1) return;
