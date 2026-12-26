@@ -17,11 +17,11 @@
 #define GAME_SHADING 0.6f      // how far mirrors go towards the games own shading
 #define GAME_HAZE (11 / 255.f) // black never gets darker than this in game
 #define SHADOWED_REFLECTION 0.5f
-#define SHINE_TINT 0.5f       // how much shine picks up the colour of the surface
+#define SHINE_TINT 0.9f       // how much shine picks up the colour of the surface
 #define FRONT_SHINE 1.5f      // highlights from the lights in front
 #define PALE_HEADROOM 0.3f    // how much pale surfaces dim so highlights show on them
 #define BRIGHT_START 0.8f     // where bright colours begin to ease off
-#define BRIGHT_COLOUR 0.5f    // how much colour they keep instead of burning out to white
+#define BRIGHT_COLOUR 0.85f   // how much colour they keep instead of burning out to white
 #define GLOW_START 0.7f       // unlit parts darker than this do not glow
 #define CONTRAST 0.5f         // how much darker tones deepen while bright ones stay
 #define FAINT_REFLECTION 0.4f // how much is kept on parts that are not mirrors
