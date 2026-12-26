@@ -10,7 +10,9 @@ typedef struct {
     const char *name;
     int index, parent, visible;
     float bind[12];
-    Vec3 joint; // where the game hangs it on its parent and not always where bind says
+    // where the game hangs it on its parent and how it turns it from bind when no pose does
+    Vec3 joint;
+    float turn[9];
 } Bone;
 
 typedef struct {
@@ -151,8 +153,30 @@ static inline int read_index(Bytes b, int *at, int kind)
 // remembers which points were already made
 typedef struct {
     int key[5], point;
+    uint32_t hash;
 } Seen;
-enum { SEEN_SIZE = 1 << 14 };
+typedef struct {
+    Seen *seen;
+    uint32_t size;
+} SeenTable;
+
+static Seen *find_seen(const SeenTable *table, const Seen *made)
+{
+    uint32_t at = made->hash;
+    while (table->seen[at % table->size].point &&
+           memcmp(table->seen[at % table->size].key, made->key, sizeof made->key))
+        at++;
+    return &table->seen[at % table->size];
+}
+
+static void make_seen_larger(Pool *pool, SeenTable *table)
+{
+    SeenTable larger = {NEW(pool, Seen, table->size * 2), table->size * 2};
+    for (uint32_t i = 0; i < table->size; i++) {
+        if (table->seen[i].point) *find_seen(&larger, &table->seen[i]) = table->seen[i];
+    }
+    *table = larger;
+}
 
 static void read_part(Pool *pool, Bytes b, int at, Part *part, const Arrays *arrays)
 {
@@ -162,7 +186,7 @@ static void read_part(Pool *pool, Bytes b, int at, Part *part, const Arrays *arr
     if (p < 0) return;
     int positions = read_s16(b, at + 0x48), normals = read_s16(b, at + 0x4a), colours = read_s16(b, at + 0x4c);
     int uv_sets = 0, slots[16] = {0}, *ids = 0, id_capacity = 0;
-    Seen *seen = NEW(pool, Seen, SEEN_SIZE);
+    SeenTable table = {NEW(pool, Seen, 1024), 1024};
     while (uv_sets < 8 && (uv_layout >> 2 * uv_sets & 3) && read_s16(b, at + 0x50 + 2 * uv_sets) >= 0) uv_sets++;
     if (colours >= arrays->colour_count || uv_sets > 6) colours = -1;
 
@@ -210,11 +234,10 @@ static void read_part(Pool *pool, Bytes b, int at, Part *part, const Arrays *arr
                 *half = *half * 65599u + uv[k];
             }
             hash ^= hash >> 15;
-            while (seen[hash % SEEN_SIZE].point && memcmp(seen[hash % SEEN_SIZE].key, made.key, sizeof made.key))
-                hash++;
-            int id = seen[hash % SEEN_SIZE].point - 1;
+            made.hash = hash;
+            Seen *seen = find_seen(&table, &made);
+            int id = seen->point - 1;
             if (id < 0) {
-                if (part->point_count > SEEN_SIZE - 100) return;
                 if (positions >= 0 && positions < arrays->position_count && position >= 0 &&
                     position < arrays->positions[positions].count)
                     memcpy(&point.position, arrays->positions[positions].values + position * 3, 12);
@@ -233,11 +256,40 @@ static void read_part(Pool *pool, Bytes b, int at, Part *part, const Arrays *arr
                 part->points = pool_grow(pool, part->points, &part->point_capacity, id + 1, sizeof(Point));
                 part->points[id] = point;
                 made.point = id + 1;
-                seen[hash % SEEN_SIZE] = made;
+                *seen = made;
+                if (part->point_count * 2u > table.size) make_seen_larger(pool, &table);
             }
             ids[i] = id;
         }
         add_primitive(pool, part, command & 0xf8, ids, count);
+    }
+}
+
+// the bone has its own angles next to the bind matrix and the game goes by the angles
+static void read_own_turn(Bytes b, int at, const Bone *parent, Bone *bone)
+{
+    float angle[3], size[3], *out = bone->turn;
+    for (int k = 0; k < 3; k++) {
+        size[k] = read_f32(b, at + 0x20 + 4 * k);
+        angle[k] = read_f32(b, at + 0x2c + 4 * k) * 0.0174532925f;
+        out[k * 4] = 1;
+    }
+    float sx = sinf(angle[0]), cx = cosf(angle[0]), sy = sinf(angle[1]), cy = cosf(angle[1]);
+    float sz = sinf(angle[2]), cz = cosf(angle[2]);
+    Vec3 own[3] = {vec3(cy * cz, cy * sz, -sy), vec3(sx * sy * cz - cx * sz, sx * sy * sz + cx * cz, sx * cy),
+                   vec3(cx * sy * cz + sx * sz, cx * sy * sz - sx * cz, cx * cy)};
+    Vec3 bind[3];
+    for (int k = 0; k < 3; k++) {
+        bind[k] = vec3(bone->bind[k], bone->bind[4 + k], bone->bind[8 + k]);
+        own[k] = turn(parent->bind, scale(own[k], size[k]));
+    }
+    Vec3 back[3] = {cross(bind[1], bind[2]), cross(bind[2], bind[0]), cross(bind[0], bind[1])};
+    float volume = dot(bind[0], back[0]);
+    if (!(fabsf(volume) > 1e-9f)) return;
+    for (int k = 0; k < 9; k++) out[k] = 0;
+    for (int k = 0; k < 3; k++) {
+        const float to[3] = {own[k].x, own[k].y, own[k].z}, from[3] = {back[k].x, back[k].y, back[k].z};
+        for (int i = 0; i < 9; i++) out[i] += to[i / 3] * from[i % 3] / volume;
     }
 }
 
@@ -259,6 +311,7 @@ static void read_bones(Pool *pool, Bytes b, int group, Model *m)
         }
         Vec3 offset = vec3(read_f32(b, at[i] + 0x38), read_f32(b, at[i] + 0x3c), read_f32(b, at[i] + 0x40));
         bone->joint = bone->parent < 0 ? offset : transform(m->bones[bone->parent].bind, offset);
+        if (bone->parent >= 0) read_own_turn(b, at[i], &m->bones[bone->parent], bone);
     }
 }
 

@@ -88,7 +88,10 @@ static Posed pose_bones(Pool *pool, const Actor *actor, const Model *model)
         float *m = posed.bones[i];
         for (int row = 0; row < 3; row++) {
             for (int k = 0; k < 3; k++) {
-                m[row * 4 + k] = change ? change->turn[row * 3 + k] : parent ? parent[row * 4 + k] : row == k;
+                m[row * 4 + k] = change ? change->turn[row * 3 + k] : row == k;
+                if (change || !parent) continue;
+                const float *by = bone->turn + k, *from = parent + row * 4;
+                m[row * 4 + k] = from[0] * by[0] + from[1] * by[3] + from[2] * by[6];
             }
         }
         Vec3 rest = vec3(bone->bind[3], bone->bind[7], bone->bind[11]);
