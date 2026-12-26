@@ -43,6 +43,8 @@ typedef struct {
     float focal;
     const float *depth, *veil_depth, *outline_distance;
     float *out, *halo, *glow;
+    float *sent_on; // light that each pixel throws at the ones around it
+    int is_first_pass;
 } Scene;
 
 // up to eight pixels of one material
@@ -124,11 +126,12 @@ INLINE float8 visible_sky(float8 towards, float8 slope, float8 horizon)
     return towards * (1 - horizon * horizon) + slope * (arccos8(horizon) - horizon * c);
 }
 
-// how much sky a point sees past its close neighbours in the picture
-static float8 get_open_sky(const Scene *scene, const Surface *s)
+// how much sky a point sees past its neighbours in the picture and what light they send instead
+static float8 get_open_sky(const Scene *scene, const Surface *s, float8 *bounced)
 {
+    for (int j = 0; j < 3; j++) bounced[j] = splat(0);
     const Vec3x8 n = s->view_normal;
-    float8 z = 1 / s->inverse_depth, radius = 0.4f * scene->focal * s->inverse_depth, seen = splat(0), from_x, from_y;
+    float8 z = 1 / s->inverse_depth, radius = scene->focal * s->inverse_depth, seen = splat(0), from_x, from_y;
     for (int k = 0; k < 8; k++) {
         from_x[k] = s->x[k];
         from_y[k] = s->y[k];
@@ -142,7 +145,7 @@ static float8 get_open_sky(const Scene *scene, const Surface *s)
         }
         float8 slope = n.x * cosine + n.y * sine;
         float8 low = select8(n.z > splat(1e-3f), -slope / max8(n.z, splat(1e-3f)), splat(1e3f));
-        float8 start = low / sqrt8(1 + low * low), top = start;
+        float8 start = low / sqrt8(1 + low * low), top = start, full = visible_sky(n.z, slope, start);
         for (int step = 1; step <= 6; step++) {
             float8 r = radius * ((step - 0.5f) * (step - 0.5f) / 36) + 1, x = from_x + cosine * r,
                    y = from_y - sine * r, found = splat(0);
@@ -153,11 +156,19 @@ static float8 get_open_sky(const Scene *scene, const Surface *s)
             }
             float8 rise = z - 1 / max8(found, splat(1e-6f)), run = r * z / scene->focal,
                    length = sqrt8(rise * rise + run * run);
-            float8 weight = min8(splat(1), max8(splat(0), 1 - length * 2.5f) * 2);
             mask8 blocks = found > splat(0) & rise <= splat(0.8f);
-            top = select8(blocks, max8(top, start + (rise / length - start) * weight), top);
+            float8 before = top;
+            top = select8(blocks, max8(top, rise / length), top);
+            if (!lane_bits(top > before)) continue;
+            float8 covered =
+                (visible_sky(n.z, slope, before) - visible_sky(n.z, slope, top)) / max8(full, splat(1e-4f));
+            for (int k = 0; k < 8; k++) {
+                if (!(top[k] > before[k]) || full[k] <= 1e-4f) continue;
+                const float *from = scene->sent_on + ((int)y[k] * scene->width + (int)x[k]) * 3;
+                for (int j = 0; j < 3; j++) bounced[j][k] += from[j] * covered[k] * 0.25f;
+            }
         }
-        float8 full = visible_sky(n.z, slope, start), left = visible_sky(n.z, slope, top);
+        float8 left = visible_sky(n.z, slope, top);
         seen += select8((top > start) & (full > splat(1e-4f)), clamp8(left / max8(full, splat(1e-4f))), splat(1));
     }
     return seen * 0.25f;
@@ -309,7 +320,7 @@ static Lighting light_surface(const Scene *scene, const Surface *s, const float8
 
         // shine from behind rolls off instead of clipping to white and sooner on dark surfaces
         float8 limit = 0.05f + 0.7f * brightest + RIM_LIMIT * rim;
-        const float power = from_behind ? 1 : pose->tuning.front;
+        const float power = from_behind ? 1 : light->casts_shadow ? pose->tuning.front : pose->tuning.side;
         const float strength[3] = {light->colour.x * power, light->colour.y * power, light->colour.z * power};
         for (int j = 0; j < 3; j++) {
             float8 added = strength[j] * shine;
@@ -390,9 +401,17 @@ static void shade(const Scene *scene, const Material *m, int count, const int *x
     gather(scene, m->simple ? 2 : UV_SLOTS, count, x, y, hits, &s);
     float8 colour[3], glow[3] = {splat(0), splat(0), splat(0)}, total[3], with[4], without[4];
     get_colour(m, &s, colour, glow);
-    float8 sky = get_open_sky(scene, &s);
+    float8 bounced[3], sky = scene->is_first_pass ? splat(1) : get_open_sky(scene, &s, bounced);
     float8 pale = min8(colour[0], min8(colour[1], colour[2]));
     Lighting light = light_surface(scene, &s, colour, sky);
+    if (scene->is_first_pass) {
+        for (int k = 0; k < count && m->shaded; k++) {
+            float *to = scene->sent_on + (y[k] * scene->width + x[k]) * 3;
+            for (int j = 0; j < 3; j++) to[j] = colour[j][k] * light.diffuse[j][k];
+        }
+        return;
+    }
+    for (int j = 0; j < 3; j++) light.diffuse[j] += bounced[j];
     for (int j = 0; j < 3; j++) total[j] = colour[j] * (1 - PALE_HEADROOM * pale) * light.diffuse[j];
     if (m->reflects || (!m->shaded && !m->simple)) shade_like_game(scene, m, &s, sky, light.front, with, without);
 

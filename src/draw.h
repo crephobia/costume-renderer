@@ -314,6 +314,7 @@ static Picture draw(Pool *pool, const Mesh *mesh, const Pose *pose, int head_onl
         .out = picture.pixels,
         .halo = picture.halo,
         .glow = picture.glow,
+        .sent_on = NEW(pool, float, width *height * 3),
     };
     for (int i = 0; i < pose->light_count; i++) {
         const Light *light = &pose->lights[i], *key = &pose->lights[scene.key_light];
@@ -326,7 +327,10 @@ static Picture draw(Pool *pool, const Mesh *mesh, const Pose *pose, int head_onl
     Veil *veils = find_surfaces(pool, &scene, &projected, materials, count, head_only, depth, hits);
     if (veils) drop_hidden_veils(mesh, materials, veils, depth, hits, width * height);
     scene.outline_distance = measure_outline_distance(pool, depth, width, height);
-    for (int y = 0; y < height; y++) shade_row(&scene, materials, hits, depth, y);
+    for (int pass = 1; pass <= 2; pass++) {
+        scene.is_first_pass = pass == 1;
+        for (int y = 0; y < height; y++) shade_row(&scene, materials, hits, depth, y);
+    }
     if (veils) draw_veils(pool, &scene, materials, veils, hits);
     return picture;
 }

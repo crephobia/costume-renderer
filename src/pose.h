@@ -45,7 +45,7 @@ typedef struct {
 
 // all are multiplied so 1 changes nothing
 typedef struct {
-    float front, ambient, shine, colour, brightness, contrast;
+    float front, side, ambient, shine, colour, brightness, contrast, green;
 } Tuning;
 
 // lines to use on top when a skin has this material
@@ -155,7 +155,7 @@ static int read_pose(const char *path, Pose *pose)
         } else if (!strcmp(key, "ambient")) {
             parse_floats(values, &pose->ambient, 1);
         } else if (!strcmp(key, "tune")) {
-            if (parse_floats(values, v, 6) == 6) memcpy(&pose->tuning, v, sizeof pose->tuning);
+            if (parse_floats(values, v, 7) == 7) memcpy(&pose->tuning, v, 7 * sizeof(float));
         } else if (!strcmp(key, "light") && pose->light_count < MAX_LIGHTS) {
             parse_floats(values, v, 9);
             pose->lights[pose->light_count++] = (Light){{v[0], v[1], v[2]}, {v[3], v[4], v[5]}, v[6], v[7], v[8] > 0};

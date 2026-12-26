@@ -128,6 +128,14 @@ static void use_other_pose(const Costume *costume, Pose *pose)
     }
 }
 
+// fighters without their own values get what the others have in common
+static void choose_tuning(Pose *pose, int tuned)
+{
+    static const Tuning usual = {0.781f, 0.486f, 2.66f, 0.8f, 1.05f, 0.951f, 1.14f}, none = {1, 1, 1, 1, 1, 1, 1};
+    if (!tuned || !pose->tuning.contrast) pose->tuning = tuned ? usual : none;
+    pose->tuning.green = tuned ? PLUS_GREEN : 1;
+}
+
 static void remove_rim_light(Pose *pose, const View *view)
 {
     int kept = 0;
@@ -149,7 +157,7 @@ static const char *render(Pool *pool, const char *path, const char *poses, const
     read_costume(costume, skin, 0);
 
     use_other_pose(costume, pose);
-    if (!tuned || !pose->tuning.contrast) pose->tuning = (Tuning){1, 1, 1, 1, 1, 1};
+    choose_tuning(pose, tuned);
 
     Model *models[MAX_ACTORS] = {0}, *prop = read_prop(pool, pose->prop);
     int triangles = prop ? prop->triangle_count : 0, materials = prop ? prop->material_count : 0;
