@@ -16,8 +16,9 @@ You can also run it from a command line:
 
 `-o` sets the folder the images are saved to.
 
-For bigger renders, add:
+For other renders, add:
 
+- `-game` for 128x160, 96x112 and 32x32 with 256 colours or fewer each, so the game doesn't pick its own
 - `-large` for 256x320, 192x224 and 64x64
 - `-hd` for 512x640, 384x448 and 128x128, meant for HD texture packs
 

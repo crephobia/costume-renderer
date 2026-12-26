@@ -1,6 +1,6 @@
 #pragma once
 
-typedef enum { GAME_SIZE, LARGE, HD } PictureSize;
+typedef enum { NORMAL, GAME, LARGE, HD } PictureSize;
 
 // makes <out>_csp.png <out>_bp.png and <out>_stc.png and gives back what went wrong or null
 typedef const char *RenderSkin(const char *skin, const char *poses, const char *fighter, const char *out,
