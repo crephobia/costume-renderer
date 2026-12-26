@@ -220,15 +220,22 @@ static void measure_reflections(Mesh *mesh, Vec3 towards_camera)
 static void find_see_through(Mesh *mesh)
 {
     float sum[MAX_MEASURED] = {0};
-    int seen[MAX_MEASURED] = {0}, step = max_int(1, mesh->triangle_count / 6000);
+    int seen[MAX_MEASURED] = {0}, empty[MAX_MEASURED] = {0}, tinted[MAX_MEASURED] = {0},
+        step = max_int(1, mesh->triangle_count / 6000);
     for (int i = 0; i < mesh->triangle_count; i += step) {
         int id = mesh->materials_of[i];
         if (id >= MAX_MEASURED || !mesh->materials[id].cutout || seen[id] >= 200) continue;
-        sum[id] += get_coverage(&mesh->materials[id], mesh, mesh->triangles + i * 3, 0.33f, 0.33f);
+        float alpha = get_coverage(&mesh->materials[id], mesh, mesh->triangles + i * 3, 0.33f, 0.33f);
+        sum[id] += alpha;
+        empty[id] += alpha <= 0.1f;
+        tinted[id] += alpha > 0.1f && alpha < 0.9f;
         seen[id]++;
     }
     for (int i = 0; i < MAX_MEASURED; i++) {
-        if (seen[i]) mesh->materials[i].see_through = mesh->materials[i].additive || sum[i] < 0.5f * seen[i];
+        if (!seen[i]) continue;
+        mesh->materials[i].see_through = mesh->materials[i].additive || sum[i] < 0.5f * seen[i];
+        // hair is empty between its strands but glass never is
+        mesh->materials[i].glassy = tinted[i] > 0.05f * seen[i] && empty[i] < 0.01f * seen[i];
     }
 }
 
@@ -238,7 +245,8 @@ static void find_open_sheets(Mesh *mesh)
     enum { SPOTS = 40 };
     for (int id = 0; id < mesh->material_count; id++) {
         Material *m = &mesh->materials[id];
-        if (!m->cutout || !m->shaded || m->additive || m->see_through || (m->cull != 1 && m->cull != 2)) continue;
+        if (!m->cutout || !m->shaded || m->additive || m->see_through || m->glassy || (m->cull != 1 && m->cull != 2))
+            continue;
         int own = 0, tried = 0, lined = 0;
         for (int i = 0; i < mesh->triangle_count; i++) own += mesh->materials_of[i] == id;
         for (int i = 0, nth = 0; i < mesh->triangle_count; i++) {
