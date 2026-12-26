@@ -170,7 +170,6 @@ static const char *render(Pool *pool, const char *path, const char *poses, const
     }
     View view = get_view(pose);
     aim_reflections(&mesh, &view);
-    measure_reflections(&mesh, view.back);
     find_see_through(&mesh);
     return make_pictures(pool, &mesh, pose, body, head, out, picture_sizes[size]);
 }

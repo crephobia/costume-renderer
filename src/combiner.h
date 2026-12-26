@@ -164,39 +164,6 @@ static float get_coverage(const Material *m, const Mesh *mesh, const int *t, flo
 
 enum { MAX_MEASURED = 256 };
 
-// share of each materials brightness that comes from reflections
-static void measure_reflections(Mesh *mesh, Vec3 towards_camera)
-{
-    float total[MAX_MEASURED] = {0}, reflected[MAX_MEASURED] = {0};
-    int seen[MAX_MEASURED] = {0}, passed[MAX_MEASURED] = {0}, count[MAX_MEASURED] = {0};
-    for (int i = 0; i < mesh->triangle_count; i++) {
-        if (mesh->materials_of[i] < MAX_MEASURED) count[mesh->materials_of[i]]++;
-    }
-    for (int i = 0; i < mesh->triangle_count; i++) {
-        int id = mesh->materials_of[i], point = mesh->triangles[i * 3];
-        // spread over the whole part
-        if (id >= MAX_MEASURED || passed[id]++ % (count[id] / 800 + 1)) continue;
-        const Material *m = &mesh->materials[id];
-        if (!m->reflects || dot(mesh->normals[point], towards_camera) <= 0) continue;
-        float8 textures[MAX_LAYERS][4], with[4], without[4], light[3];
-        for (int k = 0; k < 3; k++) light[k] = splat(m->full_light);
-        Vec3x8 normal = spread(mesh->normals[point]);
-        sample_layers(m, 1, (const float(*)[UV_SLOTS])mesh->uvs[point], &normal, textures);
-        run_stages(m, textures, light, with);
-        drop_reflections(m, textures);
-        run_stages(m, textures, light, without);
-        float full = with[0][0] + with[1][0] + with[2][0];
-        total[id] += full;
-        reflected[id] += fmaxf(0, full - without[0][0] - without[1][0] - without[2][0]);
-        seen[id]++;
-    }
-    for (int i = 0; i < MAX_MEASURED; i++) {
-        if (!seen[i]) continue;
-        float share = clamp01((reflected[i] / fmaxf(total[i], 1e-4f) - 0.12f) / 0.25f);
-        mesh->materials[i].mirror = share * share * (3 - 2 * share);
-    }
-}
-
 static void find_see_through(Mesh *mesh)
 {
     float sum[MAX_MEASURED] = {0};
