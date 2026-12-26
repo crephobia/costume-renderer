@@ -23,7 +23,6 @@
 #define BRIGHT_START 0.8f     // where bright colours begin to ease off
 #define BRIGHT_COLOUR 0.85f   // how much colour they keep instead of burning out to white
 #define GLOW_START 0.7f       // unlit parts darker than this do not glow
-#define CONTRAST 0.5f         // how much darker tones deepen while bright ones stay
 #define FAINT_REFLECTION 0.4f // how much is kept on parts that are not mirrors
 
 typedef struct {
@@ -376,8 +375,6 @@ static void tone_map(const float *surface, const float *shine, float *out)
     }
 }
 
-static float add_contrast(float v, float amount) { return clamp01(v - amount * v * (1 - v) * (0.74f - v)); }
-
 static void shade(const Scene *scene, const Material *m, int count, const int *x, const int *y, const Hit *const *hits)
 {
     if (m->painted) {
@@ -435,7 +432,5 @@ static void shade(const Scene *scene, const Material *m, int count, const int *x
             }
             if (m->halo && scene->halo) scene->halo[at] = full > 0 ? clamp01(added / full * 3) : 0;
         }
-        // metal already has strong contrast of its own
-        for (int j = 0; j < 3 && m->shaded; j++) out[j] = add_contrast(out[j], CONTRAST * (1 - m->mirror));
     }
 }
