@@ -20,6 +20,7 @@
 #define SHINE_TINT 0.9f       // how much shine picks up the colour of the surface
 #define FRONT_SHINE 1.5f      // highlights from the lights in front
 #define PALE_HEADROOM 0.3f    // how much pale surfaces dim so highlights show on them
+#define PALE_START 0.4f       // surfaces paler than normal skin get less light
 #define BRIGHT_START 0.8f     // where bright colours begin to ease off
 #define BRIGHT_COLOUR 0.85f   // how much colour they keep instead of burning out to white
 #define GLOW_START 0.7f       // unlit parts darker than this do not glow
@@ -215,7 +216,7 @@ static float get_thickness(const Scene *scene, const Surface *s, int k, float st
     return clamp01((scene->outline_distance[py * scene->width + px] / step - 0.35f) / 0.4f);
 }
 
-static Lighting light_surface(const Scene *scene, const Surface *s, const float8 *colour, float8 sky)
+static Lighting light_surface(const Scene *scene, const Surface *s, const float8 *colour, float8 sky, float8 white)
 {
     const Pose *pose = scene->pose;
     const Vec3x8 n = s->normal, eye = s->to_eye;
@@ -251,7 +252,7 @@ static Lighting light_surface(const Scene *scene, const Surface *s, const float8
         tint[j] = 1 - SHINE_TINT + SHINE_TINT * colour[j] / (brightest + 0.002f);
         result.diffuse[j] = pose->ambient * pose->tuning.ambient * sky;
         result.shine[j] = result.diffuse[j] * sky_shine * tint[j];
-        result.diffuse[j] *= 1 + pose->tuning.fill * (min8(brightest, splat(1)) - 0.3f);
+        result.diffuse[j] *= 1 + pose->tuning.fill * (min8(brightest, splat(1)) - 0.3f) * (1 - white);
     }
 
     for (int i = 0; i < pose->light_count; i++) {
@@ -403,8 +404,16 @@ static void shade(const Scene *scene, const Material *m, int count, const int *x
     float8 colour[3], glow[3] = {splat(0), splat(0), splat(0)}, total[3], with[4], without[4];
     get_colour(m, &s, colour, glow);
     float8 bounced[3], sky = scene->is_first_pass ? splat(1) : get_open_sky(scene, &s, bounced);
-    float8 pale = min8(colour[0], min8(colour[1], colour[2]));
-    Lighting light = light_surface(scene, &s, colour, sky);
+    float8 pale = min8(colour[0], min8(colour[1], colour[2])), white = splat(0);
+    if (scene->pose->tuning.fill > 0 && m->shaded) {
+        float8 top = max8(colour[0], max8(colour[1], colour[2])) + 1e-4f;
+        white = clamp8((pale - PALE_START) / 0.4f);
+        // pale skin and hair lean red and keep their tint while true whites only dim
+        float8 tinted = white * clamp8(((colour[0] - max8(colour[1], colour[2])) / top - 0.04f) / 0.06f);
+        for (int j = 0; j < 3; j++) colour[j] *= (1 - 0.1f * white) * (1 - tinted + tinted * colour[j] / top);
+        pale = min8(colour[0], min8(colour[1], colour[2]));
+    }
+    Lighting light = light_surface(scene, &s, colour, sky, white);
     if (scene->is_first_pass) {
         for (int k = 0; k < count && m->shaded; k++) {
             float *to = scene->sent_on + (y[k] * scene->width + x[k]) * 3;
