@@ -6,7 +6,7 @@ typedef struct {
 } Box;
 typedef struct {
     int width, height;
-    float *pixels, *halo;
+    float *pixels, *halo, *glow; // glow is one plane per colour
 } Picture;
 
 // see through pixels wait here until everything solid is drawn
@@ -291,9 +291,11 @@ static Picture draw(Pool *pool, const Mesh *mesh, const Pose *pose, int head_onl
     const short *materials = head_only ? mesh->head_materials : mesh->materials_of;
     int count = head_only ? mesh->head_count : mesh->triangle_count, casters = count;
     int width = (int)lrintf(box.width * zoom), height = (int)lrintf(box.height * zoom);
-    Picture picture = {width, height, NEW(pool, float, width *height * 4), 0};
-    for (int i = 0; i < count && !head_only && !picture.halo; i++) {
-        if (mesh->materials[materials[i]].halo) picture.halo = NEW(pool, float, width *height);
+    Picture picture = {width, height, NEW(pool, float, width *height * 4), 0, 0};
+    for (int i = 0; i < count && !head_only; i++) {
+        const Material *m = &mesh->materials[materials[i]];
+        if (m->halo && !picture.halo) picture.halo = NEW(pool, float, width *height);
+        if (!m->shaded && !m->painted && !picture.glow) picture.glow = NEW(pool, float, width *height * 3);
     }
 
     const int *shadow_casters = find_shadow_casters(pool, mesh, triangles, materials, &casters);
@@ -311,6 +313,7 @@ static Picture draw(Pool *pool, const Mesh *mesh, const Pose *pose, int head_onl
         .depth = depth,
         .out = picture.pixels,
         .halo = picture.halo,
+        .glow = picture.glow,
     };
     for (int i = 0; i < pose->light_count; i++) {
         const Light *light = &pose->lights[i], *key = &pose->lights[scene.key_light];

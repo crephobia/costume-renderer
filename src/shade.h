@@ -22,6 +22,7 @@
 #define PALE_HEADROOM 0.3f    // how much pale surfaces dim so highlights show on them
 #define BRIGHT_START 0.8f     // where bright colours begin to ease off
 #define BRIGHT_COLOUR 0.5f    // how much colour they keep instead of burning out to white
+#define GLOW_START 0.7f       // unlit parts darker than this do not glow
 #define CONTRAST 0.5f         // how much darker tones deepen while bright ones stay
 #define FAINT_REFLECTION 0.4f // how much is kept on parts that are not mirrors
 
@@ -42,7 +43,7 @@ typedef struct {
     int width, height, key_light;
     float focal;
     const float *depth, *veil_depth, *outline_distance;
-    float *out, *halo;
+    float *out, *halo, *glow;
 } Scene;
 
 // up to eight pixels of one material
@@ -412,6 +413,10 @@ static void shade(const Scene *scene, const Material *m, int count, const int *x
             } else {
                 out[j] = fminf(1, without[j][k]);
             }
+        }
+        if (!m->shaded && scene->glow) {
+            float t = clamp01((fmaxf(out[0], fmaxf(out[1], out[2])) - GLOW_START) / (1 - GLOW_START));
+            for (int j = 0; j < 3; j++) scene->glow[scene->width * scene->height * j + at] = out[j] * t * t;
         }
         if (m->reflects) {
             // the scene already has a rim light so faint shine should not stack on it

@@ -5,6 +5,10 @@ typedef struct {
     float left, top, right, bottom;
 } Rect;
 
+#define BLOOM_TIGHT 0.7f
+#define BLOOM_WIDE 0.5f
+#define BLOOM_LARGEST 0.12f
+
 static Rect get_bounds(const Mesh *mesh, const Pose *pose, int head_only)
 {
     const int *triangles = head_only ? mesh->head_triangles : mesh->triangles;
@@ -138,6 +142,38 @@ static void blur(Pool *pool, float *pixels, int width, int height, float sigma)
     }
 }
 
+// light from glowing parts spills over what is around them and turns their middle white
+static void add_bloom(Pool *pool, const Picture *picture, Rect from, float *pixels, int width, int height,
+                      float unit_size)
+{
+    int size = width * height, area = picture->width * picture->height;
+    float *tight[3], *wide[3], covered = 0, lit = 0;
+    for (int k = 0; k < 3; k++) {
+        tight[k] = resize(pool, picture->glow + area * k, picture, 1, from, width, height);
+        wide[k] = NEW(pool, float, size);
+        memcpy(wide[k], tight[k], sizeof(float) * size);
+    }
+    for (int i = 0; i < size; i++) {
+        covered += pixels[i * 4 + 3];
+        lit += fmaxf(tight[0][i], fmaxf(tight[1][i], tight[2][i]));
+    }
+    // flat costumes ignore lights all over and are not meant to glow
+    if (!lit || lit > covered * BLOOM_LARGEST) return;
+    for (int k = 0; k < 3; k++) {
+        blur(pool, tight[k], width, height, 1.2f * unit_size);
+        blur(pool, wide[k], width, height, 4 * unit_size);
+    }
+    for (int i = 0; i < size; i++) {
+        float *p = pixels + i * 4, most = 0;
+        for (int k = 0; k < 3; k++) {
+            float light = fminf(1, tight[k][i] * BLOOM_TIGHT + wide[k][i] * BLOOM_WIDE);
+            p[k] += light * (1 - clamp01(p[k]));
+            most = fmaxf(most, light);
+        }
+        p[3] += most * (1 - clamp01(p[3]));
+    }
+}
+
 static uint8_t *cut_out(Pool *pool, const Picture *picture, Box part, Box box, float zoom, int width, int height)
 {
     Rect from = {(part.x - box.x) * zoom, (part.y - box.y) * zoom};
@@ -152,6 +188,7 @@ static uint8_t *cut_out(Pool *pool, const Picture *picture, Box part, Box box, f
         blur(pool, inner, width, height, 1.55f * unit_size);
         blur(pool, outer, width, height, 6.2f * unit_size);
     }
+    if (picture->glow) add_bloom(pool, picture, from, pixels, width, height, (float)width / part.width);
     uint8_t *out = NEW(pool, uint8_t, width * height * 4);
     for (int i = 0; i < width * height; i++) {
         const float *p = pixels + i * 4;
