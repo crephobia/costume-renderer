@@ -7,6 +7,8 @@ typedef struct {
 
 #define BLOOM_TIGHT 0.7f
 #define BLOOM_WIDE 0.5f
+#define SHARPNESS 0.25f // matches the games own pictures
+#define SHARPEN_WIDTH 2.4f
 #define SPREAD_STEPS 4
 #define BLOOM_LARGEST 0.12f
 
@@ -143,6 +145,26 @@ static void blur(Pool *pool, float *pixels, int width, int height, float sigma)
     }
 }
 
+// compares each pixel with its surroundings inside the costume so the outline gets no halo
+static void sharpen(Pool *pool, float *pixels, int width, int height, float unit_size)
+{
+    int size = width * height;
+    float *soft[4];
+    for (int k = 0; k < 4; k++) {
+        soft[k] = NEW(pool, float, size);
+        for (int i = 0; i < size; i++) soft[k][i] = fminf(pixels[i * 4 + k], pixels[i * 4 + 3]);
+        blur(pool, soft[k], width, height, SHARPEN_WIDTH * unit_size);
+    }
+    for (int i = 0; i < size; i++) {
+        float *p = pixels + i * 4;
+        if (p[3] <= 0) continue;
+        for (int k = 0; k < 3; k++) {
+            float value = fminf(p[k], p[3]);
+            p[k] = fmaxf(0, value + SHARPNESS * (value - soft[k][i] / soft[3][i] * p[3]));
+        }
+    }
+}
+
 // light from glowing parts spills over what is around them and turns their middle white
 static void add_bloom(Pool *pool, const Picture *picture, Rect from, float *pixels, int width, int height,
                       float unit_size)
@@ -213,6 +235,7 @@ static uint8_t *cut_out(Pool *pool, const Picture *picture, Box part, Box box, f
         blur(pool, inner, width, height, 1.55f * unit_size);
         blur(pool, outer, width, height, 6.2f * unit_size);
     }
+    sharpen(pool, pixels, width, height, (float)width / part.width);
     if (picture->glow) add_bloom(pool, picture, from, pixels, width, height, (float)width / part.width);
     uint8_t *out = NEW(pool, uint8_t, width * height * 4);
     for (int i = 0; i < width * height; i++) {
