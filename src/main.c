@@ -144,8 +144,6 @@ static int run(int argc, char **argv)
             fighter = argv[++i];
         } else if (!strcmp(argv[i], "-p") && has_value) {
             snprintf(poses, sizeof poses, "%s", argv[++i]);
-        } else if (!strcmp(argv[i], "-game")) {
-            picture_size = GAME;
         } else if (!strcmp(argv[i], "-large")) {
             picture_size = LARGE;
         } else if (!strcmp(argv[i], "-hd")) {
@@ -155,7 +153,7 @@ static int run(int argc, char **argv)
         }
     }
     if (!skin_count) {
-        puts("usage: render [-game | -large | -hd] [-o folder] [-f fighter] [-p poses] skin.pac ...");
+        puts("usage: render [-large | -hd] [-o folder] [-f fighter] [-p poses] skin.pac ...");
         return 2;
     }
 

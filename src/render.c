@@ -1,6 +1,6 @@
 // built twice so older processors still work
 #include "render.h"
-#include "palette.h"
+#include "picture.h"
 #include <ctype.h>
 
 #ifdef __AVX2__
@@ -68,21 +68,13 @@ static void aim_reflections(Mesh *mesh, const View *view)
     }
 }
 
-static int save(Pool *pool, const char *out, const char *kind, uint8_t *pixels, int width, int height, int limited)
-{
-    if (limited) pixels = limit_colours(pool, pixels, width, height);
-    return write_png(pool, out, kind, pixels, width, height);
-}
-
 typedef struct {
     int csp_width, csp_height, bp_width, bp_height, stc_side;
     float detail;
-    int limited;
 } Sizes;
 
 static const Sizes picture_sizes[] = {
-    [NORMAL] = {128, 160, 48, 56, 32, 1},
-    [GAME] = {128, 160, 96, 112, 32, 1, 1},
+    [GAME_SIZE] = {128, 160, 48, 56, 32, 1},
     [LARGE] = {256, 320, 192, 224, 64, 1},
     [HD] = {512, 640, 384, 448, 128, 2},
 };
@@ -105,16 +97,16 @@ static const char *make_pictures(Pool *pool, Mesh *mesh, const Pose *pose, Rect 
 
     int w = size.csp_width, h = size.csp_height;
     Picture big = draw(pool, mesh, pose, 0, both, zoom, 450 * size.detail);
-    int written = save(pool, out, "csp", cut_out(pool, &big, csp, both, zoom, w, h), w, h, size.limited);
+    int written = write_png(pool, out, "csp", cut_out(pool, &big, csp, both, zoom, w, h), w, h);
     w = size.bp_width, h = size.bp_height;
-    written &= save(pool, out, "bp", cut_out(pool, &big, bp, both, zoom, w, h), w, h, size.limited);
+    written &= write_png(pool, out, "bp", cut_out(pool, &big, bp, both, zoom, w, h), w, h);
     if (mesh->head_count) {
         w = h = size.stc_side;
         zoom = size.detail * fminf(3, 224.f / stc.width);
         close_loose_ends(mesh);
         Picture icon = draw(pool, mesh, pose, 1, stc, zoom, 220 * size.detail);
         uint8_t *cut = cut_out(pool, &icon, stc, stc, zoom, w, h);
-        written &= save(pool, out, "stc", add_outline(pool, cut, w, h), w, h, size.limited);
+        written &= write_png(pool, out, "stc", add_outline(pool, cut, w, h), w, h);
     }
     return written ? 0 : "could not write the pictures";
 }
