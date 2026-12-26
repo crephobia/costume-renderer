@@ -209,6 +209,30 @@ static void drop_covered_veils(const Scene *scene, const short *materials, Veil 
     }
 }
 
+// clear parts that write depth hide clear parts drawn after them like in the game
+static void drop_hidden_veils(const Mesh *mesh, const short *materials, Veil *veils, float *depth, const Hit *hits,
+                              int pixels)
+{
+    for (int at = 0; at < pixels; at++) {
+        Veil *here = veils + at * MAX_VEILS;
+        for (int i = 0; i < MAX_VEILS; i++) {
+            const Veil front = here[i];
+            int id = materials[front.triangle];
+            if (!front.inverse_depth || !mesh->materials[id].blend || !mesh->materials[id].hides_later) continue;
+            float limit = front.inverse_depth * 0.999f;
+            for (int k = 0; k < MAX_VEILS; k++) {
+                int other = materials[here[k].triangle];
+                if (here[k].inverse_depth < limit && here[k].triangle > front.triangle && other != id &&
+                    mesh->materials[other].blend)
+                    here[k].inverse_depth = 0;
+            }
+            if (depth[at] <= 0 || depth[at] >= limit) continue;
+            int solid = materials[hits[at].triangle];
+            if (hits[at].triangle > front.triangle && solid != id && mesh->materials[solid].blend) depth[at] = 0;
+        }
+    }
+}
+
 static void draw_veils(Pool *pool, Scene *scene, const short *materials, Veil *veils, Hit *hits)
 {
     drop_covered_veils(scene, materials, veils, hits);
@@ -297,6 +321,7 @@ static Picture draw(Pool *pool, const Mesh *mesh, const Pose *pose, int head_onl
 
     Projected projected = project(pool, &scene, box, zoom);
     Veil *veils = find_surfaces(pool, &scene, &projected, materials, count, head_only, depth, hits);
+    if (veils) drop_hidden_veils(mesh, materials, veils, depth, hits, width * height);
     scene.outline_distance = measure_outline_distance(pool, depth, width, height);
     for (int y = 0; y < height; y++) shade_row(&scene, materials, hits, depth, y);
     if (veils) draw_veils(pool, &scene, materials, veils, hits);

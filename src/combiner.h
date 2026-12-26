@@ -168,10 +168,14 @@ enum { MAX_MEASURED = 256 };
 static void measure_reflections(Mesh *mesh, Vec3 towards_camera)
 {
     float total[MAX_MEASURED] = {0}, reflected[MAX_MEASURED] = {0};
-    int seen[MAX_MEASURED] = {0}, step = max_int(1, mesh->triangle_count / 6000);
-    for (int i = 0; i < mesh->triangle_count; i += step) {
+    int seen[MAX_MEASURED] = {0}, passed[MAX_MEASURED] = {0}, count[MAX_MEASURED] = {0};
+    for (int i = 0; i < mesh->triangle_count; i++) {
+        if (mesh->materials_of[i] < MAX_MEASURED) count[mesh->materials_of[i]]++;
+    }
+    for (int i = 0; i < mesh->triangle_count; i++) {
         int id = mesh->materials_of[i], point = mesh->triangles[i * 3];
-        if (id >= MAX_MEASURED || seen[id] >= 400) continue;
+        // spread over the whole part
+        if (id >= MAX_MEASURED || passed[id]++ % (count[id] / 800 + 1)) continue;
         const Material *m = &mesh->materials[id];
         if (!m->reflects || dot(mesh->normals[point], towards_camera) <= 0) continue;
         float8 textures[MAX_LAYERS][4], with[4], without[4], light[3];
