@@ -124,14 +124,14 @@ static void mark_used(const Mesh *mesh, const int *t, const Layer *l, int slot, 
         return;
     }
     float area = (x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0]), side = area < 0 ? -1 : 1;
-    const float near = 0.25f;
+    const float margin = 0.25f;
     float reach[3];
     for (int k = 0; k < 3; k++) {
         int n = (k + 1) % 3;
-        reach[k] = -near * sqrtf((x[n] - x[k]) * (x[n] - x[k]) + (y[n] - y[k]) * (y[n] - y[k])) - 1e-3f;
+        reach[k] = -margin * sqrtf((x[n] - x[k]) * (x[n] - x[k]) + (y[n] - y[k]) * (y[n] - y[k])) - 1e-3f;
     }
-    for (int v = (int)ceilf(top - near); v <= bottom + near; v++) {
-        for (int u = (int)ceilf(left - near); u <= right + near; u++) {
+    for (int v = (int)ceilf(top - margin); v <= bottom + margin; v++) {
+        for (int u = (int)ceilf(left - margin); u <= right + margin; u++) {
             int inside = 1;
             for (int k = 0; k < 3; k++) {
                 int n = (k + 1) % 3;
@@ -189,13 +189,13 @@ static void extend_texture_edges(Pool *pool, Mesh *mesh)
         for (int step = 0, next = 0; step < STEPS; step++) {
             for (int stop = end; next < stop; next++) {
                 int at = queue[next], x = at % width, y = at / width;
-                const int near[4] = {x ? at - 1 : at, x < width - 1 ? at + 1 : at, y ? at - width : at,
-                                     y < height - 1 ? at + width : at};
+                const int beside[4] = {x ? at - 1 : at, x < width - 1 ? at + 1 : at, y ? at - width : at,
+                                       y < height - 1 ? at + width : at};
                 for (int k = 0; k < 4; k++) {
-                    if (used[id][near[k]]) continue;
-                    used[id][near[k]] = 1;
-                    pixels[near[k]] = pixels[at];
-                    queue[end++] = near[k];
+                    if (used[id][beside[k]]) continue;
+                    used[id][beside[k]] = 1;
+                    pixels[beside[k]] = pixels[at];
+                    queue[end++] = beside[k];
                 }
             }
         }
