@@ -2,6 +2,7 @@ import argparse
 import collections
 import glob
 import os
+import re
 import sys
 
 import bpy
@@ -201,11 +202,74 @@ def read_model_lines(path):
     return actors
 
 
+def get_texture_name(image):
+    name = re.sub(r"\.\d{3}$", "", image.name)
+    return re.sub(r"\.(png|tga|tif|jpg)$", "", name, flags=re.I)
+
+
+def list_nodes(tree):
+    for node in tree.nodes:
+        yield node
+        if node.type == "GROUP" and node.node_tree:
+            yield from list_nodes(node.node_tree)
+
+
+def read_slide(texture):
+    links = texture.inputs["Vector"].links
+    node = links[0].from_node if links else None
+    if not node or node.type != "MAPPING":
+        return [1, 1, 0, 0]
+    x, y = node.inputs["Location"].default_value[:2]
+    width, height = node.inputs["Scale"].default_value[:2]
+    if not width or not height:
+        return [1, 1, 0, 0]
+    if node.vector_type == "TEXTURE":
+        return [1 / width, 1 / height, x, y]
+    return [width, height, -x / width, -y / height]
+
+
+# eyes look around by sliding their textures
+def read_slides(meshes):
+    slides = {}
+    for material in {m for mesh in meshes for m in mesh.data.materials if m and m.node_tree}:
+        name = re.sub(r"\.\d{3}$", "", material.name)
+        for node in list_nodes(material.node_tree):
+            if node.type != "TEX_IMAGE" or not node.image:
+                continue
+            key, slide = (name, get_texture_name(node.image)), read_slide(node)
+            if key not in slides or slide != [1, 1, 0, 0]:
+                slides[key] = slide
+    return slides
+
+
+# a look line that names its texture is read again and one that does not stays as it was
+def update_looks(lines, slides):
+    looks = [line.split() for line in lines if line.startswith("look ")]
+    for material, texture in sorted(slides):
+        moved = slides[material, texture] != [1, 1, 0, 0]
+        if moved and material not in {look[1] for look in looks}:
+            print(f"{texture} on {material} is moved but has no look line")
+    updated = []
+    for line in lines:
+        words = line.split()
+        if words[0] == "look" and len(words) > 7:
+            slide = slides.get((words[1], words[7]))
+            if slide:
+                # some scenes slide a texture a whole turn too far
+                old = [float(w) for w in words[5:7]]
+                slide = slide[:2] + [new + round(was - new) for new, was in zip(slide[2:], old)]
+                line = f"look {words[1]} {words[2]} {format_numbers(slide, 4)} {words[7]}"
+            else:
+                print(f"kept the old look of {words[1]} because the scene has no {words[7]}")
+        updated.append(line)
+    return updated
+
+
 def parse_arguments():
     arguments = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
     parser = argparse.ArgumentParser(prog="scene_to_pose.py")
     parser.add_argument("pose", help="pose file to write")
-    parser.add_argument("--like", help="pose of the same fighter to copy hidden parts and eyes from")
+    parser.add_argument("--like", help="pose of the same fighter to copy hidden parts and eye layers from")
     parser.add_argument("--crops", help="folder with the crop pictures")
     return parser.parse_args(arguments)
 
@@ -247,7 +311,7 @@ def main():
             lines.append("actor -")
         lines.append(f"model {format_numbers(flatten(placement, 4))}")
         lines.append(f"head {head.name if armature == head_armature else '-'}")
-        lines += known[i] if i < len(known) else []
+        lines += update_looks(known[i], read_slides(meshes)) if i < len(known) else []
         lines += [] if stiff else write_bones(armature)
 
     with open(options.pose, "w", newline="\n") as file:

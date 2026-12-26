@@ -20,10 +20,10 @@ hide 73
 hide 74
 hide 75
 hide 76
-look PeachEyeL 1 1 1 -0.4 0.08
-look PeachEyeL 2 1 1 0.2 0.04
-look PeachEyeR 1 1 1 -0.2 0.02
-look PeachEyeR 2 1 1 -0.1 0.01
+look PeachEyeL 1 1 1 -0.4 0.08 PeachTexEyeHigh
+look PeachEyeL 2 1 1 0.2 0.04 PeachTexEyeIris
+look PeachEyeR 1 1 1 -0.2 0.02 PeachTexEyeHigh
+look PeachEyeR 2 1 1 -0.1 0.01 PeachTexEyeIris
 bone XRotN 0.65819 -0.06585 -0.74997 -0 0.99617 -0.08747 0.75285 0.05757 0.65567
 bone SkirtBLN1 0.65878 -0.1177 -0.74324 -0.09888 0.9657 -0.24058 0.74598 0.23195 0.62449
 bone SkirtBLN2 0.68289 -0.13848 -0.71755 -0.1334 0.94196 -0.30878 0.71855 0.30648 0.62474

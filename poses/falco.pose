@@ -12,10 +12,10 @@ usual head 924.2 295.5 1094.5 486.4
 model 0.2 0 0 0 0 0 -0.2 0 0 0.2 0 0
 head HeadN
 hide 2
-look EyeL 0 1 1 0.13 0.03
-look EyeL 1 1 1 0.13 0.03
-look EyeR 1 1 1 -0.15 -0
-look EyeR 0 1 1 -0.15 -0
+look EyeL 0 1 1 0.13 0.03 FalcoEyeHigh
+look EyeL 1 1 1 0.13 0.03 FalcoEyeIris
+look EyeR 1 1 1 -0.15 -0 FalcoEyeIris
+look EyeR 0 1 1 -0.15 -0 FalcoEyeHigh
 bone XRotN 0.94735 0 0.3202 0 1 0 -0.3202 0 0.94735
 bone LLegJ 0.64134 0.13091 0.756 -0.05975 0.99087 -0.1209 -0.76493 0.03237 0.6433
 bone LKneeJ 0.64134 0.22783 0.73265 -0.05975 0.96683 -0.24835 -0.76493 0.1155 0.63368

@@ -15,10 +15,10 @@ hide 1
 hide 2
 hide 76
 hide 78
-look FitLink_EyeL 0 1 1 -0.15 0.02
-look FitLink_EyeL 1 1 1 -0.15 0.02
-look FitLink_EyeR 0 1 1 -0.08 0.02
-look FitLink_EyeR 1 1 1 -0.08 0.02
+look FitLink_EyeL 0 1 1 -0.15 0.02 FitLink00_Eye_Hilight
+look FitLink_EyeL 1 1 1 -0.15 0.02 FitLink00_Eye_Kurome
+look FitLink_EyeR 0 1 1 -0.08 0.02 FitLink00_Eye_Hilight
+look FitLink_EyeR 1 1 1 -0.08 0.02 FitLink00_Eye_Kurome
 bone HipN 0.76774 0.09761 0.63328 -0.14783 0.98865 0.02683 -0.62347 -0.11421 0.77346
 bone BagANa 0.76782 0.09762 0.63333 -0.14784 0.98873 0.02682 -0.62353 -0.11424 0.77356
 bone LLegJ 0.42464 -0.78504 0.45099 0.03299 0.51122 0.85881 -0.90476 -0.34981 0.24298

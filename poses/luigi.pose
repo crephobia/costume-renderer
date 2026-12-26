@@ -15,8 +15,8 @@ omit kage
 hide 2
 hide 3
 hide 5
-look EyeL 2 1.1765 1 0.48 -0
-look EyeR 2 1 1.1111 -0.2 0.09
+look EyeL 2 1.1765 1 0.48 -0 FitLuigiEyeIris
+look EyeR 2 1 1.1111 -0.2 0.09 FitLuigiEyeIris
 bone XRotN 0.80489 0 -0.59342 0 1 0 0.59342 0 0.80489
 bone LLegJ 0.97401 -0.14619 0.173 0 0.76381 0.64544 -0.2265 -0.62867 0.74396
 bone LKneeJ 0.97401 -0.00939 0.2263 0 0.99914 0.04144 -0.2265 -0.04036 0.97317

@@ -13,10 +13,10 @@ model 0.14 0 0 0 0 0 -0.14 0 0 0.14 0 0
 head HeadN
 hide 2
 hide 4
-look EyeL 4 1 1 -0.2 0
-look EyeL 3 1 1 -0.2 0.1
-look EyeR 3 1 1 0.25 0.1
-look EyeR 4 1 1 0.2 -0
+look EyeL 4 1 1 -0.2 0 FitDedede_EyeIris
+look EyeL 3 1 1 -0.2 0.1 FitDedede_EyeHigh
+look EyeR 3 1 1 0.25 0.1 FitDedede_EyeHigh
+look EyeR 4 1 1 0.2 -0 FitDedede_EyeIris
 bone XRotN 1 0 0 0 1 0 0 0 1 0 1.3513 0
 bone HipN 0.915 -0.13656 0.37964 0.18624 0.97769 -0.09718 -0.3579 0.15963 0.92002
 bone LLegJ 0.72802 -0.2019 0.65515 0.1478 0.9794 0.13758 -0.66943 -0.00333 0.74287

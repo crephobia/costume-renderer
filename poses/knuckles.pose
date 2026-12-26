@@ -27,10 +27,10 @@ hide FunHeadM
 hide GrinMouthM
 face HeadM FunHeadM
 face MouthM GrinMouthM
-look EyeL 1 1.2658 1.2346 0.967 0.36
-look EyeL 0 1.2658 1.2346 0.967 0.36
-look EyeR 1 1.1765 1.1765 0.23 0.25
-look EyeR 0 1.1765 1.1765 0.23 0.25
+look EyeL 1 1.2658 1.2346 0.967 0.36 FitKnucklesEye
+look EyeL 0 1.2658 1.2346 0.967 0.36 FitKnucklesEyeHighlight
+look EyeR 1 1.1765 1.1765 0.23 0.25 FitKnucklesEye
+look EyeR 0 1.1765 1.1765 0.23 0.25 FitKnucklesEyeHighlight
 bone SurpriseHeadM 1 0 0 0 1 0 0 0 1 0.072 5.052 0
 bone HipN 0.78879 0.22458 -0.57216 -0.06263 0.95538 0.28866 0.61146 -0.19186 0.76767
 bone LLegJ 0.91449 -0.34759 -0.2071 0.37731 0.91744 0.12626 0.14611 -0.1936 0.97014

@@ -14,8 +14,8 @@ head HeadN
 hide 1
 hide 24
 hide 25
-look KoopaEyeL 1 1 1 -0.3 0
-look KoopaEyeR 1 1 1 0.17 0.05
+look KoopaEyeL 1 1 1 -0.3 0 koopaEyeIris
+look KoopaEyeR 1 1 1 0.17 0.05 koopaEyeIris
 bone TransN 1 0 0 0 1 0 0 0 1 0 -4.002 0
 bone XRotN 0.8955 -0.26861 -0.35487 -0.0399 0.74569 -0.6651 0.44327 0.60975 0.65705
 bone YRotN 0.8955 -0.2882 -0.33915 -0.0399 0.70698 -0.70611 0.44327 0.64585 0.6216

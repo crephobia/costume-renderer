@@ -18,10 +18,10 @@ hide OuchM
 hide TalkM
 hide 67
 hide 68
-look EyeL 1 1 1 0.14 -0
-look EyeL 0 1 1 0.14 -0
-look EyeR 1 1 1 0.0825 -0
-look EyeR 0 1 1 0.08 -0
+look EyeL 1 1 1 0.14 -0 MarthEyeIris
+look EyeL 0 1 1 0.14 -0 MarthEyeHigh
+look EyeR 1 1 1 0.0825 -0 MarthEyeIris
+look EyeR 0 1 1 0.08 -0 MarthEyeHigh
 bone TopN 0.83122 0 -0.55595 0 1 0 0.55595 0 0.83122
 bone LLegJ 0.84811 -0.3376 -0.40834 0.35378 0.93456 -0.03788 0.39441 -0.11233 0.91204
 bone LKneeJ 0.77305 -0.31411 -0.55111 0.27873 0.94863 -0.1497 0.56983 -0.03788 0.82089

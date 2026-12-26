@@ -17,10 +17,10 @@ hide BlinkM
 hide OuchM
 hide TalkM
 hide 23
-look EyeL 1 1 1 0.15 0
-look EyeL 0 1 1 0.15 0
-look EyeR 1 1 1 0.14 -0.03
-look EyeR 0 1 1 0.14 -0.03
+look EyeL 1 1 1 0.15 0 RoyEyeIris
+look EyeL 0 1 1 0.15 0 RoyEyeHigh
+look EyeR 1 1 1 0.14 -0.03 RoyEyeIris
+look EyeR 0 1 1 0.14 -0.03 RoyEyeHigh
 bone TopN 0.85304 0 -0.52184 0 1 0 0.52184 0 0.85304
 bone LLegJ 0.80976 -0.26152 -0.52526 0.26415 0.96182 -0.07166 0.52395 -0.08072 0.84792
 bone LKneeJ 0.90581 -0.40317 -0.13023 0.38693 0.91241 -0.1334 0.1726 0.07045 0.98247

@@ -13,10 +13,10 @@ model 0.2 0 0 0 0 0 -0.2 0 0 0.2 0 0
 head HeadN
 hide 1
 hide 54
-look EyeL 2 1 1 0.075 0
-look EyeL 1 1 1 0.05 0.15
-look EyeR 2 1 1 -0.1 -0
-look EyeR 1 1 1 -0.35 0.1
+look EyeL 2 1 1 0.075 0 FitPokeFushigisou_EyeIris
+look EyeL 1 1 1 0.05 0.15 FitPokeFushigisou_EyeHigh
+look EyeR 2 1 1 -0.1 -0 FitPokeFushigisou_EyeIris
+look EyeR 1 1 1 -0.35 0.1 FitPokeFushigisou_EyeHigh
 bone XRotN 0.88585 0.00213 -0.46397 0.00145 0.99997 0.00737 0.46398 -0.0072 0.88582
 bone LLegJ 0.98068 0.00213 -0.19585 -0.00068 0.99997 0.00748 0.19586 -0.0072 0.98066
 bone LShoulderN 0.88585 -0.07895 -0.45721 0.00145 0.98589 -0.16742 0.46398 0.14764 0.87346

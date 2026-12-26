@@ -12,8 +12,8 @@ usual head 936.4 147.6 1270.6 438.2
 model 0.18 0 0 0 0 0 -0.18 0 0 0.18 0 0
 head HeadN
 hide 1
-look EyeL 2 1 1 0.2 0
-look EyeL 1 1 1 0.6 -0
+look EyeL 2 1 1 0.2 0 FitPokeLizardonEyeIris
+look EyeL 1 1 1 0.6 -0 FitPokeLizardonEyeHigh
 bone XRotN 1 0 0 0 1 0 0 0 1 0 2.8443 0
 bone HipN 0.91836 0.30745 0.24916 -0.15952 0.8638 -0.47792 -0.36216 0.39916 0.84233
 bone LLegJ 0.91836 0.38955 0.06984 -0.15952 0.52592 -0.83552 -0.36216 0.75617 0.54513

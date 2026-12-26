@@ -15,9 +15,9 @@ hide 1
 hide BlinkCloseM
 hide BlinkHalfM
 hide OuchM
-look EyeL 2 1 1 -0.05 0.05
-look EyeR 2 1 1 0.13 0.1
-look EyeR 0 1 1 0.23 0.1
+look EyeL 2 1 1 -0.05 0.05 MewtwoEyeIris
+look EyeR 2 1 1 0.13 0.1 MewtwoEyeIris
+look EyeR 0 1 1 0.23 0.1 MewtwoEyeHighlight
 bone TopN 0.99808 0 -0.0619 0 1 0 0.0619 0 0.99808
 bone XRotN 0.932 0 0.36245 0 1 0 -0.36245 0 0.932
 bone HipN 0.4688 0.02453 0.88296 0.03963 0.99802 -0.04877 -0.88242 0.05786 0.4669 0 -1.6763 0

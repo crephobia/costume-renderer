@@ -21,10 +21,10 @@ hide 1
 hide BlinkHalfM
 hide BlinkM
 hide OuchM
-look eyeL 0 1 1 0.56 -0
-look eyeL 2 1 1 0.14 -0
-look eyeR 0 1 1 0.36 0
-look eyeR 2 1 1 0.09 -0
+look eyeL 0 1 1 0.56 -0 ZeldaEyeHigh
+look eyeL 2 1 1 0.14 -0 ZeldaEyeIris
+look eyeR 0 1 1 0.36 0 ZeldaEyeHigh
+look eyeR 2 1 1 0.09 -0 ZeldaEyeIris
 bone XRotN 0.72102 0 0.69291 0 1 0 -0.69291 0 0.72102
 bone LLegJ 0.65708 -0.29686 0.69291 0.41172 0.91131 0 -0.63146 0.28529 0.72102
 bone LKneeJ 0.65708 -0.20848 0.72442 0.41172 0.90425 -0.11321 -0.63146 0.37265 0.68

@@ -13,8 +13,8 @@ model 0.055 0 0 0 0 0 -0.055 0 0 0.055 0 0
 head HeadN
 hide 21
 hide 22
-look GKoopaEyeL 1 1 1 0.1 0.01
-look GKoopaEyeR 1 1 1 0.1 0.01
+look GKoopaEyeL 1 1 1 0.1 0.01 GKoopaEyeIris
+look GKoopaEyeR 1 1 1 0.1 0.01 GKoopaEyeIris
 bone XRotN 0.97199 0 -0.23504 0 1 0 0.23504 0 0.97199 0 -3.6115 0
 bone HipN 0.91802 -0.31938 -0.23504 0.32859 0.94447 0 0.22199 -0.07723 0.97199
 bone LLegJ 0.93302 0.00649 0.35977 0.0385 0.9923 -0.11773 -0.35776 0.1237 0.92558

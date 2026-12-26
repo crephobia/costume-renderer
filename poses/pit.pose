@@ -21,10 +21,10 @@ hide 45
 hide 47
 hide 74
 hide 76
-look PitEyeL 1 1 1 0.1 0
-look PitEyeL 0 1 1 -1.2 0.1
-look PitEyeR 1 1 1 0.18 0
-look PitEyeR 0 1 1 -1.7 0.2
+look PitEyeL 1 1 1 0.1 0 PitEyeIris
+look PitEyeL 0 1 1 -1.2 0.1 PitEyeHigh
+look PitEyeR 1 1 1 0.18 0 PitEyeIris
+look PitEyeR 0 1 1 -1.7 0.2 PitEyeHigh
 bone HipN 0.91606 0 0.40104 0 1 0 -0.40104 0 0.91606
 bone ClothesBLNa 0.91537 0.001 0.40287 0.0308 0.99703 -0.07246 -0.4017 0.07875 0.9125
 bone ClothesBRNa 0.82084 0.3205 0.47305 -0.35442 0.93506 -0.0185 -0.44819 -0.15245 0.881

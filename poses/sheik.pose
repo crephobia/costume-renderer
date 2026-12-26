@@ -12,10 +12,10 @@ usual head 1090.7 180.8 1288.8 463.9
 model 0.2 0 0 0 0 0 -0.2 0 0 0.2 0 0
 head HeadN
 hide 1
-look FitSheik00EyeL 2 1 1 -0.168 -0.0615
-look FitSheik00EyeL 0 1 1 -0.168 -0.0615
-look FitSheik00EyeR 2 1 1 0.15 -0
-look FitSheik00EyeR 0 1 1 0.15 0
+look FitSheik00EyeL 2 1 1 -0.168 -0.0615 FitSheik00EyeIris
+look FitSheik00EyeL 0 1 1 -0.168 -0.0615 FitSheik00EyeHigh
+look FitSheik00EyeR 2 1 1 0.15 -0 FitSheik00EyeIris
+look FitSheik00EyeR 0 1 1 0.15 0 FitSheik00EyeHigh
 bone TopN -0.16605 0 -0.98612 0 1 0 0.98612 0 -0.16605
 bone XRotN 0.9703 0.19296 -0.14588 -0.19019 0.9812 0.03279 0.14947 -0.00407 0.98876 0.2137 0.0832 0.036
 bone YRotN 0.49456 0.19296 0.84745 -0.10084 0.9812 -0.16456 -0.86327 -0.00407 0.50472 0.0324 -1.1886 0.6989

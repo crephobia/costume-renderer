@@ -18,10 +18,10 @@ hide BlinkM
 hide OuchM
 hide TalkM
 hide 8
-look EyeL 1 1.2 1 -0.1417 0.1
-look EyeL 0 1 1 -0.4 0.1
-look EyeR 1 1.2 1 -0.1417 -0.1
-look EyeR 0 1 1 0.5 0.1
+look EyeL 1 1.2 1 -0.1417 0.1 FitIkeEyeIris
+look EyeL 0 1 1 -0.4 0.1 FitIkeEyeHigh
+look EyeR 1 1.2 1 -0.1417 -0.1 FitIkeEyeIris
+look EyeR 0 1 1 0.5 0.1 FitIkeEyeHigh
 bone TopN 0.86603 0 0.5 0 1 0 -0.5 0 0.86603
 bone HipN 0.6905 -0.05893 0.72092 0.06119 0.99786 0.02296 -0.72074 0.02825 0.69263
 bone LLegJ 0.69173 -0.05991 0.71967 0.12261 0.99183 -0.03529 -0.71167 0.11265 0.69342

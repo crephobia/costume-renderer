@@ -16,8 +16,8 @@ hide 2
 hide BlinkHalfM
 hide BlinkM
 hide OuchM
-look LEye 2 1 1 0.1 -0.05
-look REye 2 1 1 -0.25 -0.05
+look LEye 2 1 1 0.1 -0.05 EyeIris
+look REye 2 1 1 -0.25 -0.05 EyeIris
 bone YRotN 0.99113 0 0.13293 0 1 0 -0.13293 0 0.99113
 bone HipN 0.88123 0.23605 -0.40953 -0.13608 0.95639 0.25845 0.45268 -0.17203 0.87492 -0.3425 -0.3419 0.1632
 bone LLegJ 0.95526 -0.28915 -0.06218 0.29451 0.94928 0.11014 0.02718 -0.12352 0.99197

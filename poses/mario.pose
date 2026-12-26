@@ -16,8 +16,8 @@ omit kage
 hide 2
 hide 3
 hide 6
-look EyeL 2 1 1 -0.08 0
-look EyeR 2 1 1 0.22 -0.02
+look EyeL 2 1 1 -0.08 0 FitMario_EyeIris
+look EyeR 2 1 1 0.22 -0.02 FitMario_EyeIris
 bone XRotN 0.74246 0 0.6699 0 1 0 -0.6699 0 0.74246
 bone HipN 0.72692 0 0.68672 0 1 0 -0.68672 0 0.72692
 bone LLegJ 0.55973 -0.27108 0.78309 0 0.94498 0.32712 -0.82868 -0.1831 0.52893
