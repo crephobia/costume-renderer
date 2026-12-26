@@ -22,6 +22,7 @@
 #define PALE_HEADROOM 0.3f    // how much pale surfaces dim so highlights show on them
 #define BRIGHT_START 0.8f     // where bright colours begin to ease off
 #define BRIGHT_COLOUR 0.5f    // how much colour they keep instead of burning out to white
+#define CONTRAST 0.5f         // how much darker tones deepen while bright ones stay
 #define FAINT_REFLECTION 0.4f // how much is kept on parts that are not mirrors
 
 typedef struct {
@@ -374,6 +375,8 @@ static void tone_map(const float *surface, const float *shine, float *out)
     }
 }
 
+static float add_contrast(float v, float amount) { return clamp01(v - amount * v * (1 - v) * (0.74f - v)); }
+
 static void shade(const Scene *scene, const Material *m, int count, const int *x, const int *y, const Hit *const *hits)
 {
     if (m->painted) {
@@ -410,22 +413,24 @@ static void shade(const Scene *scene, const Material *m, int count, const int *x
                 out[j] = fminf(1, without[j][k]);
             }
         }
-        if (!m->reflects) continue;
-
-        // the scene already has a rim light so faint shine should not stack on it
-        float rim = (shine[0] + shine[1] + shine[2]) /
-                    fmaxf(1e-4f, surface[0] + surface[1] + surface[2] + shine[0] + shine[1] + shine[2]);
-        float room = 1 - (1 - m->mirror) * fminf(1, rim * 1.5f), added = 0, full = 0;
-        float shown = m->halo ? 1 : FAINT_REFLECTION + (1 - FAINT_REFLECTION) * m->mirror;
-        for (int j = 0; j < 3; j++) {
-            float extra = (with[j][k] - without[j][k]) * shown, v = out[j];
-            v += (without[j][k] - v) * GAME_SHADING * m->mirror;
-            v = clamp01(v + extra * room * (1 - v * (1 - m->mirror)));
-            v += GAME_HAZE * m->mirror * (1 - v);
-            out[j] = v;
-            added += extra;
-            full += v;
+        if (m->reflects) {
+            // the scene already has a rim light so faint shine should not stack on it
+            float rim = (shine[0] + shine[1] + shine[2]) /
+                        fmaxf(1e-4f, surface[0] + surface[1] + surface[2] + shine[0] + shine[1] + shine[2]);
+            float room = 1 - (1 - m->mirror) * fminf(1, rim * 1.5f), added = 0, full = 0;
+            float shown = m->halo ? 1 : FAINT_REFLECTION + (1 - FAINT_REFLECTION) * m->mirror;
+            for (int j = 0; j < 3; j++) {
+                float extra = (with[j][k] - without[j][k]) * shown, v = out[j];
+                v += (without[j][k] - v) * GAME_SHADING * m->mirror;
+                v = clamp01(v + extra * room * (1 - v * (1 - m->mirror)));
+                v += GAME_HAZE * m->mirror * (1 - v);
+                out[j] = v;
+                added += extra;
+                full += v;
+            }
+            if (m->halo && scene->halo) scene->halo[at] = full > 0 ? clamp01(added / full * 3) : 0;
         }
-        if (m->halo && scene->halo) scene->halo[at] = full > 0 ? clamp01(added / full * 3) : 0;
+        // metal already has strong contrast of its own
+        for (int j = 0; j < 3 && m->shaded; j++) out[j] = add_contrast(out[j], CONTRAST * (1 - m->mirror));
     }
 }
