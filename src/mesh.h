@@ -91,7 +91,8 @@ static Posed pose_bones(Pool *pool, const Actor *actor, const Model *model)
                 m[row * 4 + k] = change ? change->turn[row * 3 + k] : parent ? parent[row * 4 + k] : row == k;
             }
         }
-        Vec3 rest = vec3(bone->bind[3], bone->bind[7], bone->bind[11]), at = parent ? transform(parent, rest) : rest;
+        Vec3 rest = vec3(bone->bind[3], bone->bind[7], bone->bind[11]);
+        Vec3 at = parent ? transform(parent, bone->joint) : rest;
         if (change) at = add(at, vec3(change->move[0], change->move[1], change->move[2]));
         Vec3 origin = sub(at, turn(m, rest));
         m[3] = origin.x;

@@ -10,6 +10,7 @@ typedef struct {
     const char *name;
     int index, parent, visible;
     float bind[12];
+    Vec3 joint; // where the game hangs it on its parent and not always where bind says
 } Bone;
 
 typedef struct {
@@ -160,7 +161,7 @@ static void read_part(Pool *pool, Bytes b, int at, Part *part, const Arrays *arr
         end = min_int(b.size, (int)((unsigned)p + read_s32(b, at + 0x28)));
     if (p < 0) return;
     int positions = read_s16(b, at + 0x48), normals = read_s16(b, at + 0x4a), colours = read_s16(b, at + 0x4c);
-    int uv_sets = 0, slots[16] = {0}, ids[4096];
+    int uv_sets = 0, slots[16] = {0}, *ids = 0, id_capacity = 0;
     Seen *seen = NEW(pool, Seen, SEEN_SIZE);
     while (uv_sets < 8 && (uv_layout >> 2 * uv_sets & 3) && read_s16(b, at + 0x50 + 2 * uv_sets) >= 0) uv_sets++;
     if (colours >= arrays->colour_count || uv_sets > 6) colours = -1;
@@ -188,6 +189,7 @@ static void read_part(Pool *pool, Bytes b, int at, Part *part, const Arrays *arr
 
         int count = read_u16(b, p + 1);
         p += 3;
+        ids = pool_grow(pool, ids, &id_capacity, count, sizeof *ids);
         for (int i = 0; i < count; i++) {
             Point point = {.node = only_node};
             int uv[8];
@@ -233,9 +235,9 @@ static void read_part(Pool *pool, Bytes b, int at, Part *part, const Arrays *arr
                 made.point = id + 1;
                 seen[hash % SEEN_SIZE] = made;
             }
-            if (i < 4096) ids[i] = id;
+            ids[i] = id;
         }
-        add_primitive(pool, part, command & 0xf8, ids, min_int(count, 4096));
+        add_primitive(pool, part, command & 0xf8, ids, count);
     }
 }
 
@@ -255,6 +257,8 @@ static void read_bones(Pool *pool, Bytes b, int group, Model *m)
         for (int k = 0; parent && k < i; k++) {
             if (at[k] == at[i] + parent) bone->parent = k;
         }
+        Vec3 offset = vec3(read_f32(b, at[i] + 0x38), read_f32(b, at[i] + 0x3c), read_f32(b, at[i] + 0x40));
+        bone->joint = bone->parent < 0 ? offset : transform(m->bones[bone->parent].bind, offset);
     }
 }
 
@@ -267,6 +271,7 @@ static void drop_root_scale(Model *m)
     if (!(size > 1e-3f) || fabsf(size - 1) < 0.01f) return;
     for (int i = 0; i < m->bone_count; i++) {
         for (int k = 0; k < 12; k++) m->bones[i].bind[k] /= size;
+        m->bones[i].joint = scale(m->bones[i].joint, 1 / size);
     }
     for (int i = 0; i < m->part_count; i++) {
         Part *part = &m->parts[i];
