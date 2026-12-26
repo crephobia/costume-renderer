@@ -146,7 +146,7 @@ static void blur(Pool *pool, float *pixels, int width, int height, float sigma)
 }
 
 // compares each pixel with its surroundings inside the costume so the outline gets no halo
-static void sharpen(Pool *pool, float *pixels, int width, int height, float unit_size)
+static void sharpen(Pool *pool, float *pixels, int width, int height, float unit_size, float strength)
 {
     int size = width * height;
     float *soft[4];
@@ -160,14 +160,14 @@ static void sharpen(Pool *pool, float *pixels, int width, int height, float unit
         if (p[3] <= 0) continue;
         for (int k = 0; k < 3; k++) {
             float value = fminf(p[k], p[3]);
-            p[k] = fmaxf(0, value + SHARPNESS * (value - soft[k][i] / soft[3][i] * p[3]));
+            p[k] = fmaxf(0, value + SHARPNESS * strength * (value - soft[k][i] / soft[3][i] * p[3]));
         }
     }
 }
 
 // light from glowing parts spills over what is around them and turns their middle white
 static void add_bloom(Pool *pool, const Picture *picture, Rect from, float *pixels, int width, int height,
-                      float unit_size)
+                      float unit_size, float strength)
 {
     int size = width * height, area = picture->width * picture->height;
     float *tight[3], *wide[3], covered = 0, lit = 0;
@@ -189,7 +189,7 @@ static void add_bloom(Pool *pool, const Picture *picture, Rect from, float *pixe
     for (int i = 0; i < size; i++) {
         float *p = pixels + i * 4, most = 0;
         for (int k = 0; k < 3; k++) {
-            float light = fminf(1, tight[k][i] * BLOOM_TIGHT + wide[k][i] * BLOOM_WIDE);
+            float light = fminf(1, (tight[k][i] * BLOOM_TIGHT + wide[k][i] * BLOOM_WIDE) * strength);
             p[k] += light * (1 - clamp01(p[k]));
             most = fmaxf(most, light);
         }
@@ -221,7 +221,8 @@ static void spread_colour(Pool *pool, uint8_t *out, int width, int height)
     }
 }
 
-static uint8_t *cut_out(Pool *pool, const Picture *picture, Box part, Box box, float zoom, int width, int height)
+static uint8_t *cut_out(Pool *pool, const Picture *picture, const Settings *settings, Box part, Box box, float zoom,
+                        int width, int height)
 {
     Rect from = {(part.x - box.x) * zoom, (part.y - box.y) * zoom};
     from.right = from.left + part.width * zoom;
@@ -235,12 +236,13 @@ static uint8_t *cut_out(Pool *pool, const Picture *picture, Box part, Box box, f
         blur(pool, inner, width, height, 1.55f * unit_size);
         blur(pool, outer, width, height, 6.2f * unit_size);
     }
-    sharpen(pool, pixels, width, height, (float)width / part.width);
-    if (picture->glow) add_bloom(pool, picture, from, pixels, width, height, (float)width / part.width);
+    sharpen(pool, pixels, width, height, (float)width / part.width, settings->sharpness);
+    if (picture->glow) add_bloom(pool, picture, from, pixels, width, height, (float)width / part.width, settings->glow);
     uint8_t *out = NEW(pool, uint8_t, width * height * 4);
     for (int i = 0; i < width * height; i++) {
         const float *p = pixels + i * 4;
-        float alpha = clamp01(p[3]), glow = inner ? fminf(1, inner[i] * 1.1f + outer[i] * 0.3f) * (1 - alpha) : 0,
+        float alpha = clamp01(p[3]),
+              glow = inner ? fminf(1, (inner[i] * 1.1f + outer[i] * 0.3f) * settings->glow) * (1 - alpha) : 0,
               full = alpha + glow;
         if (full < 0.002f) continue;
         for (int k = 0; k < 3; k++) out[i * 4 + k] = (fmaxf(0, fminf(alpha, p[k])) + glow) / full * 255 + 0.5f;
@@ -268,11 +270,14 @@ static uint8_t *adjust(uint8_t *pixels, int count, const Tuning *tuning)
     return pixels;
 }
 
-// solid black and one pixel wide at the games size
-static uint8_t *add_outline(Pool *pool, uint8_t *in, int width, int height)
+// one pixel wide at the games size
+static uint8_t *add_outline(Pool *pool, uint8_t *in, int width, int height, const Settings *settings)
 {
-    const int edge = width / 32, radius = edge + 1;
-    const float reach = edge + 0.5f;
+    const float thickness = settings->outline * width / 32, reach = thickness + 0.5f;
+    const int edge = (int)ceilf(thickness), radius = edge + 1;
+    const int line_colour[3] = {settings->outline_colour >> 16, settings->outline_colour >> 8 & 255,
+                                settings->outline_colour & 255};
+    if (!edge) return in;
     uint8_t *out = NEW(pool, uint8_t, width * height * 4);
     for (int y = 0; y < height; y++) {
         for (int x = 0; x < width; x++) {
@@ -291,7 +296,7 @@ static uint8_t *add_outline(Pool *pool, uint8_t *in, int width, int height)
             int at = (y * width + x) * 4;
             float alpha = in[at + 3] / 255.f, full = alpha + line * (1 - alpha);
             if (full <= 0) continue;
-            for (int k = 0; k < 3; k++) out[at + k] = in[at + k] * alpha / full;
+            for (int k = 0; k < 3; k++) out[at + k] = (in[at + k] * alpha + line_colour[k] * line * (1 - alpha)) / full;
             out[at + 3] = full * 255 + 0.5f;
         }
     }

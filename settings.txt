@@ -1,0 +1,36 @@
+# Change a number, save this file, then render again.
+# 1 is normal, 0 turns it off, 0.5 is half and 2 is double.
+
+# normal, large or hd
+size = normal
+
+# on makes it look closer to the original Project+ icons
+tuned = off
+
+# Lights
+front-light = 1
+side-light = 1
+soft-light = 1
+rim-light = 1
+bounce-light = 1
+
+# Highlights, like the one on Ness's hat
+shine = 1
+
+# Glowing parts, like Pit's rings
+glow = 1
+
+# Shadows can't go above 1. Folds are the darker creases.
+shadows = 1
+folds = 1
+
+# Colours
+brightness = 1
+contrast = 1
+colour = 1
+
+sharpness = 1
+
+# Thickness of the line around stock icons
+outline = 1
+outline-colour = 000000

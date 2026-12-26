@@ -14,7 +14,7 @@ endif
 render$(EXE): build$(EXE)/main.o build$(EXE)/old.o build$(EXE)/new.o
 	$(CC) -s -o $@ $^ -lz -lm -lpthread $(LDFLAGS)
 
-build$(EXE)/main.o: src/main.c src/render.h
+build$(EXE)/main.o: src/main.c src/render.h src/settings.h
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -c -o $@ $<
 

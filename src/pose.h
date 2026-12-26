@@ -1,4 +1,5 @@
 #pragma once
+#include "render.h"
 #include "file.h"
 #include "vec3.h"
 
@@ -55,6 +56,7 @@ typedef struct {
 } Other;
 
 typedef struct {
+    Settings settings;
     int width, height, light_count, actor_count;
     float camera[12], focal, ambient;
     float crop[3][4], usual_body[4], usual_head[4];

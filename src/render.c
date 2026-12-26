@@ -79,14 +79,18 @@ static const Sizes picture_sizes[] = {
     [HD] = {512, 640, 384, 448, 128, 2},
 };
 
-static const char *make_pictures(Pool *pool, Mesh *mesh, const Pose *pose, Rect body, Rect head, const char *out,
-                                 Sizes size)
+static const char *make_pictures(Pool *pool, Mesh *mesh, const Pose *pose, Rect body, Rect head, const char *out)
 {
     enum { MAX_SIDE = 8000 };
+    const Settings *settings = &pose->settings;
+    const Sizes size = picture_sizes[settings->size];
     int in_place = mesh->head_count && is_in_place(pose->usual_head, head);
     Box csp = in_place ? get_crop(pose->crop[CSP]) : fit_body(pose->crop[CSP], pose->usual_body, body);
     Box bp = in_place ? get_crop(pose->crop[BP]) : fit_crop(pose->crop[BP], pose->usual_head, head);
     Box stc = fit_icon(pose->crop[STC], pose->usual_head, head);
+    // thick outlines need room around the head
+    int room = (int)(stc.width * fmaxf(0, settings->outline - 1) / (34 - 2 * settings->outline));
+    stc = (Box){stc.x - room, stc.y - room, stc.width + 2 * room, stc.height + 2 * room};
     // the two big pictures are cut from one drawing
     Box both = {min_int(csp.x, bp.x), min_int(csp.y, bp.y)};
     both.width = max_int(csp.x + csp.width, bp.x + bp.width) - both.x;
@@ -98,16 +102,18 @@ static const char *make_pictures(Pool *pool, Mesh *mesh, const Pose *pose, Rect 
     int w = size.csp_width, h = size.csp_height;
     const Tuning *tuning = &pose->tuning;
     Picture big = draw(pool, mesh, pose, 0, both, zoom, 450 * size.detail);
-    int written = write_png(pool, out, "csp", adjust(cut_out(pool, &big, csp, both, zoom, w, h), w * h, tuning), w, h);
+    int written =
+        write_png(pool, out, "csp", adjust(cut_out(pool, &big, settings, csp, both, zoom, w, h), w * h, tuning), w, h);
     w = size.bp_width, h = size.bp_height;
-    written &= write_png(pool, out, "bp", adjust(cut_out(pool, &big, bp, both, zoom, w, h), w * h, tuning), w, h);
+    written &=
+        write_png(pool, out, "bp", adjust(cut_out(pool, &big, settings, bp, both, zoom, w, h), w * h, tuning), w, h);
     if (mesh->head_count) {
         w = h = size.stc_side;
         zoom = size.detail * fminf(3, 224.f / stc.width);
         close_loose_ends(mesh);
         Picture icon = draw(pool, mesh, pose, 1, stc, zoom, 220 * size.detail);
-        uint8_t *cut = adjust(cut_out(pool, &icon, stc, stc, zoom, w, h), w * h, tuning);
-        written &= write_png(pool, out, "stc", add_outline(pool, cut, w, h), w, h);
+        uint8_t *cut = adjust(cut_out(pool, &icon, settings, stc, stc, zoom, w, h), w * h, tuning);
+        written &= write_png(pool, out, "stc", add_outline(pool, cut, w, h, settings), w, h);
     }
     return written ? 0 : "could not write the pictures";
 }
@@ -137,17 +143,28 @@ static void choose_tuning(Pose *pose, int tuned)
     pose->tuning.fill = tuned ? 1.5f : 0;
 }
 
-static void remove_rim_light(Pose *pose, const View *view)
+static void apply_settings(Pose *pose, const Settings *settings, const View *view)
 {
+    Tuning *tuning = &pose->tuning;
+    pose->settings = *settings;
+    tuning->front *= settings->front_light;
+    tuning->side *= settings->side_light;
+    tuning->ambient *= settings->soft_light;
+    tuning->shine *= settings->shine;
+    tuning->colour *= settings->colour;
+    tuning->brightness *= settings->brightness;
+    tuning->contrast *= settings->contrast;
     int kept = 0;
     for (int i = 0; i < pose->light_count; i++) {
-        if (dot(pose->lights[i].to, view->back) >= 0) pose->lights[kept++] = pose->lights[i];
+        Light light = pose->lights[i];
+        if (dot(light.to, view->back) < 0) light.colour = scale(light.colour, settings->rim_light);
+        if (light.colour.x > 0) pose->lights[kept++] = light;
     }
     pose->light_count = kept;
 }
 
 static const char *render(Pool *pool, const char *path, const char *poses, const char *fighter, const char *out,
-                          PictureSize size, int tuned, int rim_light)
+                          const Settings *settings)
 {
     Bytes skin = read_file(pool, path);
     if (skin.size < 32) return "could not read the file";
@@ -158,7 +175,7 @@ static const char *render(Pool *pool, const char *path, const char *poses, const
     read_costume(costume, skin, 0);
 
     use_other_pose(costume, pose);
-    choose_tuning(pose, tuned);
+    choose_tuning(pose, settings->tuned);
 
     Model *models[MAX_ACTORS] = {0}, *prop = read_prop(pool, pose->prop);
     int triangles = prop ? prop->triangle_count : 0, materials = prop ? prop->material_count : 0;
@@ -174,14 +191,14 @@ static const char *render(Pool *pool, const char *path, const char *poses, const
     }
     if (!models[0]) return "no model in it";
 
-    Mesh mesh = new_mesh(pool, size == HD ? triangles * 4 : triangles, materials);
+    Mesh mesh = new_mesh(pool, settings->size == HD ? triangles * 4 : triangles, materials);
     int number = get_costume_number(path);
     for (int i = 0; i < pose->actor_count; i++) {
         if (models[i]) add_model(&mesh, costume, &pose->actors[i], models[i], number);
     }
     if (!mesh.triangle_count) return "nothing to draw in it";
     close_seams(pool, &mesh);
-    if (size == HD) split_again(pool, &mesh);
+    if (settings->size == HD) split_again(pool, &mesh);
     Rect body = get_bounds(&mesh, pose, 0), head = mesh.head_count ? get_bounds(&mesh, pose, 1) : body;
     if (prop) {
         Actor *still = NEW(pool, Actor, 1);
@@ -189,19 +206,19 @@ static const char *render(Pool *pool, const char *path, const char *poses, const
         add_model(&mesh, costume, still, prop, 0);
     }
     View view = get_view(pose);
-    if (!rim_light) remove_rim_light(pose, &view);
+    apply_settings(pose, settings, &view);
     aim_reflections(&mesh, &view);
     measure_reflections(&mesh, view.back);
     find_see_through(&mesh);
     find_open_sheets(&mesh);
-    return make_pictures(pool, &mesh, pose, body, head, out, picture_sizes[size]);
+    return make_pictures(pool, &mesh, pose, body, head, out);
 }
 
-const char *render_skin(const char *skin, const char *poses, const char *fighter, const char *out, PictureSize size,
-                        int tuned, int rim_light)
+const char *render_skin(const char *skin, const char *poses, const char *fighter, const char *out,
+                        const Settings *settings)
 {
     Pool pool = {0};
-    const char *problem = render(&pool, skin, poses, fighter, out, size, tuned, rim_light);
+    const char *problem = render(&pool, skin, poses, fighter, out, settings);
     pool_free(&pool);
     return problem;
 }

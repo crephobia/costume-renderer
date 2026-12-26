@@ -1,4 +1,4 @@
-#include "render.h"
+#include "settings.h"
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,8 +14,6 @@
 
 static RenderSkin *render_skin;
 static const char *fighter, *out_folder;
-static PictureSize picture_size;
-static int tuned, rim_light = 1;
 static char poses[1024];
 static char **skins;
 static int skin_count, next_skin, failures;
@@ -50,7 +48,7 @@ static void *work(void *unused)
         if (i >= skin_count) return 0;
         char out[1024];
         get_output_name(skins[i], out, sizeof out);
-        const char *problem = render_skin(skins[i], poses, fighter, out, picture_size, tuned, rim_light);
+        const char *problem = render_skin(skins[i], poses, fighter, out, &settings);
         pthread_mutex_lock(&lock);
         if (problem) failures++;
         printf("%s: %s\n", skins[i] + get_folder_length(skins[i]), problem ? problem : "done");
@@ -121,6 +119,17 @@ static int count_cores(void) { return sysconf(_SC_NPROCESSORS_ONLN); }
 static void wait_if_own_window(void) {}
 #endif
 
+static FILE *open_settings(const char *path)
+{
+#ifdef _WIN32
+    wchar_t wide[1024];
+    MultiByteToWideChar(CP_UTF8, 0, path, -1, wide, 1024);
+    return _wfopen(wide, L"r");
+#else
+    return fopen(path, "r");
+#endif
+}
+
 static void make_folders(const char *path)
 {
     char part[1024];
@@ -136,6 +145,11 @@ static int run(int argc, char **argv)
     char program[900];
     find_program(program, sizeof program);
     snprintf(poses, sizeof poses, "%.*sposes", (int)get_folder_length(program), program);
+    char path[1024];
+    snprintf(path, sizeof path, "%.*ssettings.txt", (int)get_folder_length(program), program);
+    FILE *file = open_settings(path);
+    if (file) read_settings(file), fclose(file);
+
     skins = calloc(argc, sizeof *skins);
     for (int i = 1; i < argc; i++) {
         int has_value = i + 1 < argc;
@@ -146,19 +160,24 @@ static int run(int argc, char **argv)
         } else if (!strcmp(argv[i], "-p") && has_value) {
             snprintf(poses, sizeof poses, "%s", argv[++i]);
         } else if (!strcmp(argv[i], "-large")) {
-            picture_size = LARGE;
+            settings.size = LARGE;
         } else if (!strcmp(argv[i], "-hd")) {
-            picture_size = HD;
+            settings.size = HD;
         } else if (!strcmp(argv[i], "-tuned")) {
-            tuned = 1;
+            settings.tuned = 1;
         } else if (!strcmp(argv[i], "-norim")) {
-            rim_light = 0;
+            settings.rim_light = 0;
+        } else if (argv[i][0] == '-') {
+            const char *problem = change_setting(argv[i] + 1, has_value ? argv[i + 1] : "");
+            if (problem) return printf("%s %s\n", argv[i], problem), 2;
+            i++;
         } else {
             skins[skin_count++] = argv[i];
         }
     }
     if (!skin_count) {
         puts("usage: render [-large | -hd] [-tuned] [-norim] [-o folder] [-f fighter] [-p poses] skin.pac ...");
+        puts("anything in settings.txt works too, like -shine 0.5");
         return 2;
     }
 
@@ -175,7 +194,7 @@ static int run(int argc, char **argv)
     if (count > skin_count) count = skin_count;
     if (count > MAX_THREADS) count = MAX_THREADS;
     // hd takes a few hundred megabytes for each skin
-    if (picture_size == HD && count > 4) count = 4;
+    if (settings.size == HD && count > 4) count = 4;
     for (int i = 0; i < count; i++) pthread_create(&threads[i], 0, work, 0);
     for (int i = 0; i < count; i++) pthread_join(threads[i], 0);
     return failures != 0;

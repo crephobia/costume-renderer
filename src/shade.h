@@ -251,7 +251,7 @@ static Lighting light_surface(const Scene *scene, const Surface *s, const float8
     for (int j = 0; j < 3; j++) {
         tint[j] = 1 - SHINE_TINT + SHINE_TINT * colour[j] / (brightest + 0.002f);
         result.diffuse[j] = pose->ambient * pose->tuning.ambient * sky;
-        result.shine[j] = result.diffuse[j] * sky_shine * tint[j];
+        result.shine[j] = result.diffuse[j] * sky_shine * tint[j] * pose->settings.shine;
         result.diffuse[j] *= 1 + pose->tuning.fill * (min8(brightest, splat(1)) - 0.3f) * (1 - white);
     }
 
@@ -285,6 +285,7 @@ static Lighting light_surface(const Scene *scene, const Surface *s, const float8
                     if (undecided >> lane & 1) reaches[lane] = exact[lane];
                 }
             }
+            if (!from_behind) reaches = 1 - pose->settings.shadows * (1 - reaches);
             float8 part = angle * reaches, seen_from = towards;
             diffuse += part;
             unblocked += angle;
@@ -404,6 +405,8 @@ static void shade(const Scene *scene, const Material *m, int count, const int *x
     float8 colour[3], glow[3] = {splat(0), splat(0), splat(0)}, total[3], with[4], without[4];
     get_colour(m, &s, colour, glow);
     float8 bounced[3], sky = scene->is_first_pass ? splat(1) : get_open_sky(scene, &s, bounced);
+    const Settings *settings = &scene->pose->settings;
+    sky = max8(splat(0), 1 - settings->folds * (1 - sky));
     float8 pale = min8(colour[0], min8(colour[1], colour[2])), white = splat(0);
     if (scene->pose->tuning.fill > 0 && m->shaded) {
         float8 top = max8(colour[0], max8(colour[1], colour[2])) + 1e-4f;
@@ -421,7 +424,7 @@ static void shade(const Scene *scene, const Material *m, int count, const int *x
         }
         return;
     }
-    for (int j = 0; j < 3; j++) light.diffuse[j] += bounced[j];
+    for (int j = 0; j < 3; j++) light.diffuse[j] += bounced[j] * settings->bounce_light;
     for (int j = 0; j < 3; j++) total[j] = colour[j] * (1 - PALE_HEADROOM * pale) * light.diffuse[j];
     if (m->reflects || (!m->shaded && !m->simple)) shade_like_game(scene, m, &s, sky, light.front, with, without);
 
