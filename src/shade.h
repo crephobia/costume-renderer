@@ -412,21 +412,16 @@ static void shade(const Scene *scene, const Material *m, int count, const int *x
         }
         if (!m->reflects) continue;
 
-        // share of the brightness that is reflection
-        float whole = with[0][k] + with[1][k] + with[2][k], own = without[0][k] + without[1][k] + without[2][k];
-        float mirror = clamp01(((whole - own) / fmaxf(whole, 1e-4f) - 0.12f) / 0.25f);
-        mirror *= mirror * (3 - 2 * mirror);
-
         // the scene already has a rim light so faint shine should not stack on it
         float rim = (shine[0] + shine[1] + shine[2]) /
                     fmaxf(1e-4f, surface[0] + surface[1] + surface[2] + shine[0] + shine[1] + shine[2]);
-        float room = 1 - (1 - mirror) * fminf(1, rim * 1.5f), added = 0, full = 0;
-        float shown = m->halo ? 1 : FAINT_REFLECTION + (1 - FAINT_REFLECTION) * mirror;
+        float room = 1 - (1 - m->mirror) * fminf(1, rim * 1.5f), added = 0, full = 0;
+        float shown = m->halo ? 1 : FAINT_REFLECTION + (1 - FAINT_REFLECTION) * m->mirror;
         for (int j = 0; j < 3; j++) {
             float extra = (with[j][k] - without[j][k]) * shown, v = out[j];
-            v += (without[j][k] - v) * GAME_SHADING * mirror;
-            v = clamp01(v + extra * room * (1 - v * (1 - mirror)));
-            v += GAME_HAZE * mirror * (1 - v);
+            v += (without[j][k] - v) * GAME_SHADING * m->mirror;
+            v = clamp01(v + extra * room * (1 - v * (1 - m->mirror)));
+            v += GAME_HAZE * m->mirror * (1 - v);
             out[j] = v;
             added += extra;
             full += v;
