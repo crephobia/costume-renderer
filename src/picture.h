@@ -256,16 +256,24 @@ static uint8_t *cut_out(Pool *pool, const Picture *picture, const Settings *sett
 
 static uint8_t *adjust(uint8_t *pixels, int count, const Tuning *tuning)
 {
-    const float middle = 0.45f;
+    const float middle = 0.45f, start = 0.8f;
     if (tuning->colour == 1 && tuning->brightness == 1 && tuning->contrast == 1 && tuning->green == 1) return pixels;
     for (int i = 0; i < count; i++) {
         uint8_t *p = pixels + i * 4;
         float grey = fmaxf(1e-4f, (p[0] * 0.299f + p[1] * 0.587f + p[2] * 0.114f) / 255);
         float wanted = middle * powf(grey / middle, tuning->contrast) * tuning->brightness;
+        float v[3], before = fmaxf(p[0], fmaxf(p[1], p[2])) / 255;
         for (int k = 0; k < 3; k++) {
-            float v = p[k] / 255.f * wanted / grey * (k == 1 ? tuning->green : 1);
-            p[k] = clamp01(wanted + (v - wanted) * tuning->colour) * 255 + 0.5f;
+            v[k] = p[k] / 255.f * wanted / grey * (k == 1 ? tuning->green : 1);
+            v[k] = fmaxf(0, wanted + (v[k] - wanted) * tuning->colour);
         }
+        // strong colours ease off so their shading does not go flat
+        float top = fmaxf(v[0], fmaxf(v[1], v[2])), low = fminf(v[0], fminf(v[1], v[2])), kept = 1;
+        if (top > start) {
+            float eased = start + (1 - start) * (1 - expf((start - top) / (1 - start)));
+            kept += (fmaxf(eased, fminf(before, top)) / top - 1) * clamp01(((top - low) / top - 0.55f) / 0.3f);
+        }
+        for (int k = 0; k < 3; k++) p[k] = clamp01(v[k] * kept) * 255 + 0.5f;
     }
     return pixels;
 }
