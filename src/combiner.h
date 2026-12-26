@@ -99,6 +99,109 @@ static void sample_layers(const Material *m, int count, const float (*uv)[UV_SLO
     }
 }
 
+INLINE int wrap_texel(int at, int size, int how)
+{
+    if (how == CLAMP) return min_int(max_int(at, 0), size - 1);
+    int around = how == REPEAT ? size : size * 2;
+    at = (at % around + around) % around;
+    return at < size ? at : around - 1 - at;
+}
+
+// texels that are only grazed do not count since they often belong to what is next to it
+static void mark_used(const Mesh *mesh, const int *t, const Layer *l, int slot, uint8_t *used)
+{
+    int width = l->texture->width, height = l->texture->height, found = 0;
+    float x[3], y[3];
+    for (int k = 0; k < 3; k++) {
+        float du = mesh->uvs[t[k]][slot] - 0.5f, dv = mesh->uvs[t[k]][slot + 1] - 0.5f;
+        x[k] = (du * l->turn_cos + dv * l->turn_sin + 0.5f - l->move[0]) * l->scale[0] * width - 0.5f;
+        y[k] = ((dv * l->turn_cos - du * l->turn_sin - 0.5f + l->move[1]) * l->scale[1] + 1) * height - 0.5f;
+    }
+    float left = fminf(x[0], fminf(x[1], x[2])), right = fmaxf(x[0], fmaxf(x[1], x[2]));
+    float top = fminf(y[0], fminf(y[1], y[2])), bottom = fmaxf(y[0], fmaxf(y[1], y[2]));
+    if (!(right - left < width * 4 && bottom - top < height * 4 && fabsf(left) < 1e6f && fabsf(top) < 1e6f)) {
+        memset(used, 1, width * height);
+        return;
+    }
+    float area = (x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0]), side = area < 0 ? -1 : 1;
+    const float near = 0.25f;
+    float reach[3];
+    for (int k = 0; k < 3; k++) {
+        int n = (k + 1) % 3;
+        reach[k] = -near * sqrtf((x[n] - x[k]) * (x[n] - x[k]) + (y[n] - y[k]) * (y[n] - y[k])) - 1e-3f;
+    }
+    for (int v = (int)ceilf(top - near); v <= bottom + near; v++) {
+        for (int u = (int)ceilf(left - near); u <= right + near; u++) {
+            int inside = 1;
+            for (int k = 0; k < 3; k++) {
+                int n = (k + 1) % 3;
+                inside &= ((x[n] - x[k]) * (v - y[k]) - (y[n] - y[k]) * (u - x[k])) * side >= reach[k];
+            }
+            if (!inside) continue;
+            used[wrap_texel(v, height, l->wrap_v) * width + wrap_texel(u, width, l->wrap_u)] = 1;
+            found = 1;
+        }
+    }
+    if (found) return;
+    int u = lrintf((x[0] + x[1] + x[2]) / 3), v = lrintf((y[0] + y[1] + y[2]) / 3);
+    used[wrap_texel(v, height, l->wrap_v) * width + wrap_texel(u, width, l->wrap_u)] = 1;
+}
+
+// colours next to the used parts of a texture would show as lines where two edges of a skin meet
+static void extend_texture_edges(Pool *pool, Mesh *mesh)
+{
+    enum { MOST = 256, STEPS = 16 };
+    const Texture *textures[MOST];
+    uint8_t *used[MOST];
+    int count = 0;
+    for (int i = 0; i < mesh->material_count; i++) {
+        Material *m = &mesh->materials[i];
+        for (int k = 0; k < m->layer_count; k++) {
+            Layer *l = &m->layers[k];
+            int id = 0;
+            while (id < count && textures[id] != l->texture) id++;
+            if (!l->texture || id == MOST) continue;
+            if (id == count) {
+                textures[count++] = l->texture;
+                used[id] = NEW(pool, uint8_t, l->texture->width * l->texture->height);
+            }
+            if (l->projection != FROM_UV) memset(used[id], 1, l->texture->width * l->texture->height);
+        }
+    }
+    for (int i = 0; i < mesh->triangle_count; i++) {
+        const Material *m = &mesh->materials[mesh->materials_of[i]];
+        for (int k = 0; k < m->layer_count; k++) {
+            const Layer *l = &m->layers[k];
+            int id = 0;
+            while (id < count && textures[id] != l->texture) id++;
+            if (id == count || l->projection != FROM_UV) continue;
+            mark_used(mesh, mesh->triangles + i * 3, l, m->simple || l->uv_row < 5 ? 0 : (l->uv_row - 5) * 2 & 15,
+                      used[id]);
+        }
+    }
+    for (int id = 0; id < count; id++) {
+        int width = textures[id]->width, height = textures[id]->height, end = 0;
+        uint32_t *pixels = (uint32_t *)textures[id]->pixels;
+        int *queue = NEW_RAW(pool, int, width *height);
+        for (int i = 0; i < width * height; i++) {
+            if (used[id][i]) queue[end++] = i;
+        }
+        for (int step = 0, next = 0; step < STEPS; step++) {
+            for (int stop = end; next < stop; next++) {
+                int at = queue[next], x = at % width, y = at / width;
+                const int near[4] = {x ? at - 1 : at, x < width - 1 ? at + 1 : at, y ? at - width : at,
+                                     y < height - 1 ? at + width : at};
+                for (int k = 0; k < 4; k++) {
+                    if (used[id][near[k]]) continue;
+                    used[id][near[k]] = 1;
+                    pixels[near[k]] = pixels[at];
+                    queue[end++] = near[k];
+                }
+            }
+        }
+    }
+}
+
 static void drop_reflections(const Material *m, float8 textures[MAX_LAYERS][4])
 {
     for (int i = 0; i < m->layer_count; i++) {

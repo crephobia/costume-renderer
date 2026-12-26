@@ -198,6 +198,7 @@ static const char *render(Pool *pool, const char *path, const char *poses, const
     }
     if (!mesh.triangle_count) return "nothing to draw in it";
     close_seams(pool, &mesh);
+    extend_texture_edges(pool, &mesh);
     if (settings->tuned) find_pale_parts(pool, &mesh);
     if (settings->size == HD) split_again(pool, &mesh);
     Rect body = get_bounds(&mesh, pose, 0), head = mesh.head_count ? get_bounds(&mesh, pose, 1) : body;
