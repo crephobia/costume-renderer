@@ -22,7 +22,7 @@ typedef struct {
 
 typedef struct {
     const char *name;
-    int cull, alpha_test, blend, additive;
+    int cull, alpha_test, blend, additive, opened;
     int draw_order, hides_later; // see through materials are drawn in order and only some block what comes after
     int layer_count, stage_count;
     int simple;         // just one lit texture

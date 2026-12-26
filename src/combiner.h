@@ -261,6 +261,6 @@ static void find_open_sheets(Mesh *mesh)
                 break;
             }
         }
-        if (lined * 7 < tried) m->cull = 0;
+        if (lined * 7 < tried) m->cull = 0, m->opened = 1;
     }
 }

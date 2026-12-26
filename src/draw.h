@@ -78,6 +78,8 @@ static void keep_veil(const Mesh *mesh, const short *materials, Veil *veils, Vei
     }
 }
 
+#define INSIDE_YIELD 0.03f
+
 // finds the nearest surface of every pixel
 static Veil *find_surfaces(Pool *pool, const Scene *scene, const Projected *p, const short *materials, int count,
                            int head_only, float *depth, Hit *hits)
@@ -96,6 +98,8 @@ static Veil *find_surfaces(Pool *pool, const Scene *scene, const Projected *p, c
         int one_sided = m->cull == 1 || m->cull == 2;
         if (fabsf(area) < 1e-6f || (one_sided && area < 0)) continue;
 
+        // the front of a torn edge wins over its own inside
+        float yield = m->opened && area < 0 ? INSIDE_YIELD : 0;
         const float head[3] = {mesh->head_weight[t[0]], mesh->head_weight[t[1]], mesh->head_weight[t[2]]};
         int crosses_neck = head_only && fminf(head[0], fminf(head[1], head[2])) < 0.5f;
         int left = max_int(0, (int)ceilf(x0 + fminf(0, fminf(x1, x2)) - 0.5f)),
@@ -110,11 +114,12 @@ static Veil *find_surfaces(Pool *pool, const Scene *scene, const Projected *p, c
                 !clip(1 - b_row - c_row, -b_dx - c_dx, &from, &to))
                 continue;
             for (int k = (int)ceilf(from); k <= (int)to; k++) {
-                float b = b_row + b_dx * k, c = c_row + c_dx * k, q = inverse[0] + b * z1 + c * z2;
+                float b = b_row + b_dx * k, c = c_row + c_dx * k, full = inverse[0] + b * z1 + c * z2;
+                float q = full - yield * full * full;
                 int at = y * width + left + k;
                 if (q <= depth[at]) continue;
-                b *= inverse[1] / q;
-                c *= inverse[2] / q;
+                b *= inverse[1] / full;
+                c *= inverse[2] / full;
                 if (crosses_neck && head[0] * (1 - b - c) + head[1] * b + head[2] * c < 0.5f) continue;
                 if (m->cutout) {
                     float alpha = get_coverage(m, mesh, t, b, c);
