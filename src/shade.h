@@ -22,6 +22,7 @@
 #define PALE_START 0.55f // surfaces lighter than normal skin get less light
 #define PALE_RANGE 0.3f
 #define GLOW_START 0.7f       // unlit parts darker than this do not glow
+#define BLOOM_LARGEST 0.12f    // a skin where more than this glows is just flat
 #define FAINT_REFLECTION 0.4f // how much is kept on parts that are not mirrors
 
 typedef struct {
@@ -231,9 +232,14 @@ static void find_pale_parts(Pool *pool, Mesh *mesh)
 
     Paleness *of = NEW(pool, Paleness, triangles + 1), *at_point = NEW(pool, Paleness, points + 1);
     float *areas = NEW(pool, float, triangles + 1), *around = NEW(pool, float, points + 1);
+    float whole = 0, lit = 0;
     for (int i = 0; i < triangles; i++) {
-        const Material *m = &mesh->materials[mesh->materials_of[i]];
+        Material *m = &mesh->materials[mesh->materials_of[i]];
         const int *t = mesh->triangles + i * 3;
+        Vec3 a = mesh->positions[t[0]];
+        Vec3 across = cross(sub(mesh->positions[t[1]], a), sub(mesh->positions[t[2]], a));
+        float area = sqrtf(dot(across, across));
+        whole += area;
         if (!m->shaded || m->additive) continue;
         Surface s = {.count = SPOTS, .normal = spread(mesh->normals[t[0]])};
         for (int k = 0; k < SPOTS; k++) {
@@ -246,13 +252,20 @@ static void find_pale_parts(Pool *pool, Mesh *mesh)
         float light = 0;
         for (int k = 0; k < SPOTS; k++)
             light += (colour[0][k] * 0.2126f + colour[1][k] * 0.7152f + colour[2][k] * 0.0722f) / SPOTS;
+        for (int k = 0; k < SPOTS && m->uses_light && !m->simple; k++) {
+            if (fmaxf(glow[0][k], fmaxf(glow[1][k], glow[2][k])) <= GLOW_START) continue;
+            m->lit_area += area / SPOTS;
+            lit += area / SPOTS;
+        }
         // pale spots between dark ones still count as pale
         of[i].weight = light * light + 1e-4f;
         of[i].light = light * of[i].weight;
-        Vec3 a = mesh->positions[t[0]];
-        Vec3 across = cross(sub(mesh->positions[t[1]], a), sub(mesh->positions[t[2]], a));
-        areas[i] = sqrtf(dot(across, across));
+        areas[i] = area;
         for (int k = 0; k < 3; k++) around[same[t[k]]] += areas[i];
+    }
+    // the bright spots of an eye are too small to be a lamp
+    for (int i = 0; i < mesh->material_count; i++) {
+        mesh->materials[i].lit = mesh->materials[i].lit_area > 0 && lit > whole * 0.001f && lit < whole * BLOOM_LARGEST;
     }
     for (int pass = 0; pass < PASSES; pass++) {
         for (int i = 0; pass && i < triangles; i++) {
@@ -543,6 +556,10 @@ static void shade(const Scene *scene, const Material *m, int count, const int *x
         if (!m->shaded && scene->glow) {
             float t = clamp01((fmaxf(out[0], fmaxf(out[1], out[2])) - GLOW_START) / (1 - GLOW_START));
             for (int j = 0; j < 3; j++) scene->glow[scene->width * scene->height * j + at] = out[j] * t * t;
+        }
+        if (m->lit && scene->glow) {
+            float t = clamp01((fmaxf(glow[0][k], fmaxf(glow[1][k], glow[2][k])) - GLOW_START) / (1 - GLOW_START));
+            for (int j = 0; j < 3; j++) scene->glow[scene->width * scene->height * j + at] = glow[j][k] * t * t * 0.7f;
         }
         if (m->reflects) {
             // the scene already has a rim light so faint shine should not stack on it

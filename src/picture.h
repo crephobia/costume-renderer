@@ -6,11 +6,11 @@ typedef struct {
 } Rect;
 
 #define BLOOM_TIGHT 0.7f
-#define BLOOM_WIDE 0.5f
+#define BLOOM_WIDE 0.4f
+#define BLOOM_LANDS 1.1f
 #define SHARPNESS 0.25f // matches the games own pictures
 #define SHARPEN_WIDTH 2.4f
 #define SPREAD_STEPS 4
-#define BLOOM_LARGEST 0.12f
 
 static Rect get_bounds(const Mesh *mesh, const Pose *pose, int head_only)
 {
@@ -184,6 +184,7 @@ static void sharpen(Pool *pool, float *pixels, int width, int height, float unit
 }
 
 // light from glowing parts spills over what is around them and turns their middle white
+// most of what goes far takes the colour of what it lands on so black things stay black
 static void add_bloom(Pool *pool, const Picture *picture, Rect from, float *pixels, int width, int height,
                       float unit_size, float strength)
 {
@@ -202,12 +203,13 @@ static void add_bloom(Pool *pool, const Picture *picture, Rect from, float *pixe
     if (!lit || lit > covered * BLOOM_LARGEST) return;
     for (int k = 0; k < 3; k++) {
         blur(pool, tight[k], width, height, 1.2f * unit_size);
-        blur(pool, wide[k], width, height, 4 * unit_size);
+        blur(pool, wide[k], width, height, 5 * unit_size);
     }
     for (int i = 0; i < size; i++) {
-        float *p = pixels + i * 4, most = 0;
+        float *p = pixels + i * 4, most = 0, air = 1 - clamp01(p[3]);
         for (int k = 0; k < 3; k++) {
-            float light = fminf(1, (tight[k][i] * BLOOM_TIGHT + wide[k][i] * BLOOM_WIDE) * strength);
+            float reach = BLOOM_WIDE + BLOOM_LANDS * (clamp01(p[k]) + air);
+            float light = fminf(1, (tight[k][i] * BLOOM_TIGHT + wide[k][i] * reach) * strength);
             p[k] += light * (1 - clamp01(p[k]));
             most = fmaxf(most, light);
         }

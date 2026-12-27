@@ -34,6 +34,8 @@ typedef struct {
     float registers[16], constants[16];
     float full_light, base_colour[3], tint[3];
     float strength; // of colours that are not from a texture
+    float lit_area; // that shines without any light like a lamp painted on armor
+    int lit;
     float mirror;   // share of its brightness that is reflections
     Layer layers[MAX_LAYERS];
     Stage stages[MAX_STAGES];

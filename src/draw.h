@@ -328,11 +328,11 @@ static Picture draw(Pool *pool, const Mesh *mesh, const Pose *pose, int head_onl
     const short *materials = head_only ? mesh->head_materials : mesh->materials_of;
     int count = head_only ? mesh->head_count : mesh->triangle_count;
     int width = (int)lrintf(box.width * zoom), height = (int)lrintf(box.height * zoom);
-    Picture picture = {width, height, NEW(pool, float, width *height * 4), 0, 0};
+    Picture picture = {width, height, NEW(pool, float, width *height * 4)};
     for (int i = 0; i < count && !head_only; i++) {
         const Material *m = &mesh->materials[materials[i]];
         if (m->halo && !picture.halo) picture.halo = NEW(pool, float, width *height);
-        if (!m->shaded && !m->painted && !picture.glow) picture.glow = NEW(pool, float, width *height * 3);
+        if (((!m->shaded && !m->painted) || m->lit) && !picture.glow) picture.glow = NEW(pool, float, width *height * 3);
     }
 
     Casters casters = find_shadow_casters(pool, mesh, triangles, materials, count);
