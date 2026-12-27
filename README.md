@@ -27,9 +27,9 @@ For bigger renders, add:
 
 ### Settings
 
-Open `settings.txt` next to `render.exe` to change the lights, shine, shadows, colours, sharpness, stock icon outline and more. It gets used every time you render, including when you drag files.
+Open `settings.txt` next to `render.exe` to change the lights, shine, shadows, colours, sharpness, stock icon outline and more.
 
-The same names work in a command line, and those win over the file:
+The same names work in a command line.
 
     render FitNess02.pac -shine 0 -outline 2
 
