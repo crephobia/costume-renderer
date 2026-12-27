@@ -10,6 +10,7 @@ crop bp 788 385 1168 828
 crop stc 784 360 1259 835
 usual body 797.2 406.9 1274.9 824.2
 usual head 828.4 406.9 1211.9 790.4
+other kirby-hat.pose Hat
 model 0.2 0 0 0 0 0 -0.2 0 0 0.2 0 0
 head BodyBN
 hide 1
