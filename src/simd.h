@@ -13,6 +13,17 @@ INLINE float8 sqrt8(float8 a) { return (float8)_mm256_sqrt_ps((__m256)a); }
 INLINE float8 max8(float8 a, float8 b) { return (float8)_mm256_max_ps((__m256)a, (__m256)b); }
 INLINE float8 min8(float8 a, float8 b) { return (float8)_mm256_min_ps((__m256)a, (__m256)b); }
 INLINE int lane_bits(mask8 m) { return _mm256_movemask_ps((__m256)m); }
+INLINE mask8 whole8(float8 a) { return (mask8)_mm256_cvttps_epi32((__m256)a); }
+// one by one because many processors are slow at the instruction for it
+INLINE float8 pick8(const float *from, mask8 at, mask8 wanted)
+{
+    int where[8];
+    at &= wanted;
+    __builtin_memcpy(where, &at, sizeof at);
+    float8 out = {from[where[0]], from[where[1]], from[where[2]], from[where[3]],
+                  from[where[4]], from[where[5]], from[where[6]], from[where[7]]};
+    return (float8)((mask8)out & wanted);
+}
 
 // as many floats as fit in one register
 enum { WIDE = 8 };
@@ -63,10 +74,31 @@ INLINE int lane_bits(mask8 m)
     Halves x = {(float8)m};
     return _mm_movemask_ps(x.half[0]) | _mm_movemask_ps(x.half[1]) << 4;
 }
+
+INLINE mask8 whole8(float8 a) { return __builtin_convertvector(a, mask8); }
+
+INLINE float8 pick8(const float *from, mask8 at, mask8 wanted)
+{
+    float8 out = {0};
+    for (int k = 0; k < 8; k++) {
+        if (wanted[k]) out[k] = from[at[k]];
+    }
+    return out;
+}
 #endif
 
 typedef int32_t mask_wide __attribute__((vector_size(sizeof(wide))));
 
+#ifdef __AVX2__
+INLINE int wide_bits(mask_wide m) { return _mm256_movemask_ps((wide)m); }
+#else
+INLINE int wide_bits(mask_wide m) { return _mm_movemask_ps((wide)m); }
+#endif
+INLINE mask8 mask_of(int lanes)
+{
+    const mask8 bits = {1, 2, 4, 8, 16, 32, 64, 128};
+    return (bits & lanes) != 0;
+}
 INLINE float8 splat(float a) { return (float8){a, a, a, a, a, a, a, a}; }
 INLINE float8 select8(mask8 m, float8 a, float8 b) { return (float8)((m & (mask8)a) | (~m & (mask8)b)); }
 INLINE wide select_wide(mask_wide m, wide a, wide b) { return (wide)((m & (mask_wide)a) | (~m & (mask_wide)b)); }

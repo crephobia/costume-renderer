@@ -10,7 +10,9 @@ typedef struct {
     float *depth;
 } ShadowMap;
 
-typedef uint8_t Cover[COVER_SIDE][COVER_SIDE];
+typedef struct {
+    uint8_t of[COVER_SIDE][COVER_SIDE], least, most;
+} Cover;
 
 // solid ones first and then the sheets
 typedef struct {
@@ -67,6 +69,9 @@ static void draw_shadow_map(ShadowMap *map, const Mesh *mesh, const Casters *cas
         float x2 = u[c] - x0, y2 = v[c] - y0, z2 = d[c] - z0;
         float area = x1 * y2 - x2 * y1;
         if (fabsf(area) < 1e-9f) continue;
+        const Cover *cover = i < casters->solid ? 0 : &casters->cover[i - casters->solid];
+        if (cover && cover->most <= least_cover) continue;
+        if (cover && cover->least > least_cover) cover = 0;
         int from_x = max_int(0, (int)(x0 + fminf(0, fminf(x1, x2)))),
             to_x = min_int(size - 1, (int)(x0 + fmaxf(0, fmaxf(x1, x2))) + 1);
         int from_y = max_int(0, (int)(y0 + fminf(0, fminf(y1, y2)))),
@@ -79,18 +84,20 @@ static void draw_shadow_map(ShadowMap *map, const Mesh *mesh, const Casters *cas
         float b_row = fx * b_dx + fy * b_dy, c_row = fx * c_dx + fy * c_dy, z_row = z0 + fx * z_dx + fy * z_dy;
         for (int y = from_y; y <= to_y; y++, b_row += b_dy, c_row += c_dy, z_row += z_dy) {
             float *row = map->depth + y * size;
-            for (int x = from_x; x <= to_x && i >= casters->solid; x++) {
-                float wb = b_row + b_dx * (x - from_x), wc = c_row + c_dx * (x - from_x),
-                      z = z_row + z_dx * (x - from_x);
-                if (wb < 0 || wc < 0 || wb + wc > 1 || z <= row[x]) continue;
-                int cb = min_int(COVER_SIDE - 1, wb * COVER_SIDE), cc = min_int(COVER_SIDE - 1, wc * COVER_SIDE);
-                if (casters->cover[i - casters->solid][cc][cb] > least_cover) row[x] = z;
-            }
-            if (i >= casters->solid) continue;
             wide wb = b_row + b_dx * ramp, wc = c_row + c_dx * ramp, z = z_row + z_dx * ramp;
             for (int x = from_x; x <= to_x; x += WIDE, wb += b_dx * WIDE, wc += c_dx * WIDE, z += z_dx * WIDE) {
                 wide old = load_wide(row + x), inside = min_wide(min_wide(wb, wc), 1 - wb - wc);
-                store_wide(row + x, select_wide(inside >= 0, max_wide(old, z), old));
+                if (!cover) {
+                    store_wide(row + x, select_wide(inside >= 0, max_wide(old, z), old));
+                    continue;
+                }
+                int left = wide_bits(inside >= 0 & z > old);
+                for (; left; left &= left - 1) {
+                    int k = __builtin_ctz(left);
+                    int cb = min_int(COVER_SIDE - 1, wb[k] * COVER_SIDE),
+                        cc = min_int(COVER_SIDE - 1, wc[k] * COVER_SIDE);
+                    if (cover->of[cc][cb] > least_cover) row[x + k] = z[k];
+                }
             }
         }
     }
@@ -100,18 +107,18 @@ static void draw_shadow_map(ShadowMap *map, const Mesh *mesh, const Casters *cas
 INLINE float8 look_up(const ShadowMap *map, Vec3x8 at, float8 bias, int lanes)
 {
     float8 u = dot8v(at, map->x) * map->scale + map->offset_x, v = dot8v(at, map->y) * map->scale + map->offset_y;
-    float8 d = dot8v(at, map->to) + bias, out = splat(1);
+    float8 d = dot8v(at, map->to) + bias;
     int size = map->size;
-    for (int k = 0; k < 8; k++) {
-        if (!(lanes >> k & 1)) continue;
-        int x = (int)u[k], y = (int)v[k];
-        if (x < 0 || y < 0 || x >= size - 1 || y >= size - 1) continue;
-        float fx = u[k] - x, fy = v[k] - y, z = d[k];
-        const float *q = map->depth + y * size + x;
-        out[k] = (z >= q[0]) * (1 - fx) * (1 - fy) + (z >= q[1]) * fx * (1 - fy) + (z >= q[size]) * (1 - fx) * fy +
-                 (z >= q[size + 1]) * fx * fy;
-    }
-    return out;
+    mask8 x = whole8(u), y = whole8(v), start = y * size + x,
+          wanted = mask_of(lanes) & x >= 0 & y >= 0 & x < size - 1 & y < size - 1;
+    if (!lane_bits(wanted)) return splat(1);
+    float8 fx = u - __builtin_convertvector(x, float8), fy = v - __builtin_convertvector(y, float8);
+    float8 left_x = 1 - fx, left_y = 1 - fy, none = splat(0);
+    float8 out = select8(d >= pick8(map->depth, start, wanted), left_x * left_y, none) +
+                 select8(d >= pick8(map->depth, start + 1, wanted), fx * left_y, none) +
+                 select8(d >= pick8(map->depth, start + size, wanted), left_x * fy, none) +
+                 select8(d >= pick8(map->depth, start + size + 1, wanted), fx * fy, none);
+    return select8(wanted, out, splat(1));
 }
 
 static AreaLight *make_area_lights(Pool *pool, const Pose *pose, const Mesh *mesh, const Casters *casters, int map_size)

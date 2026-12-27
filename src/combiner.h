@@ -131,15 +131,19 @@ static void mark_used(const Mesh *mesh, const int *t, const Layer *l, int slot, 
         reach[k] = -margin * sqrtf((x[n] - x[k]) * (x[n] - x[k]) + (y[n] - y[k]) * (y[n] - y[k])) - 1e-3f;
     }
     for (int v = (int)ceilf(top - margin); v <= bottom + margin; v++) {
-        for (int u = (int)ceilf(left - margin); u <= right + margin; u++) {
-            int inside = 1;
+        uint8_t *row = used + wrap_texel(v, height, l->wrap_v) * width;
+        const float8 steps = {0, 1, 2, 3, 4, 5, 6, 7};
+        for (int u = (int)ceilf(left - margin); u <= right + margin; u += 8) {
+            float8 at = (float)u + steps;
+            mask8 inside = at <= splat(right + margin);
             for (int k = 0; k < 3; k++) {
                 int n = (k + 1) % 3;
-                inside &= ((x[n] - x[k]) * (v - y[k]) - (y[n] - y[k]) * (u - x[k])) * side >= reach[k];
+                inside &= ((x[n] - x[k]) * (v - y[k]) - (y[n] - y[k]) * (at - x[k])) * side >= splat(reach[k]);
             }
-            if (!inside) continue;
-            used[wrap_texel(v, height, l->wrap_v) * width + wrap_texel(u, width, l->wrap_u)] = 1;
-            found = 1;
+            for (int left_over = lane_bits(inside); left_over; left_over &= left_over - 1) {
+                row[wrap_texel(u + __builtin_ctz(left_over), width, l->wrap_u)] = 1;
+                found = 1;
+            }
         }
     }
     if (found) return;
@@ -184,7 +188,11 @@ static void extend_texture_edges(Pool *pool, Mesh *mesh)
         uint32_t *pixels = (uint32_t *)textures[id]->pixels;
         int *queue = NEW_RAW(pool, int, width *height);
         for (int i = 0; i < width * height; i++) {
-            if (used[id][i]) queue[end++] = i;
+            // the ones in the middle have nothing to give
+            if (!used[id][i]) continue;
+            int is_inside = i >= width && i < width * (height - 1) && used[id][i - width] && used[id][i + width] &&
+                            used[id][i - 1] && used[id][i + 1];
+            if (!is_inside) queue[end++] = i;
         }
         for (int step = 0, next = 0; step < STEPS; step++) {
             for (int stop = end; next < stop; next++) {
@@ -234,7 +242,7 @@ INLINE int passes(int how, float value, float limit)
 static float get_coverage(const Material *m, const Mesh *mesh, const int *t, float b, float c)
 {
     float a = 1 - b - c, uv[1][UV_SLOTS], alpha;
-    for (int k = 0; k < UV_SLOTS; k++)
+    for (int k = 0; k < (m->simple ? 2 : UV_SLOTS); k++)
         uv[0][k] = mesh->uvs[t[0]][k] * a + mesh->uvs[t[1]][k] * b + mesh->uvs[t[2]][k] * c;
     if (m->simple) {
         const Layer *l = &m->layers[0];

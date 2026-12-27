@@ -304,11 +304,17 @@ static Casters find_shadow_casters(Pool *pool, const Mesh *mesh, const int *tria
             continue;
         }
         memcpy(kept + (solid + next_sheet) * 3, triangle, 12);
+        Cover *of = &cover[next_sheet];
+        of->least = 255;
+        of->most = 0;
         for (int y = 0; y < COVER_SIDE; y++) {
             for (int x = 0; x < COVER_SIDE; x++) {
                 float b = (x + 0.5f) / COVER_SIDE, c = (y + 0.5f) / COVER_SIDE;
                 if (b + c > 1) b = 1 - b, c = 1 - c;
-                cover[next_sheet][y][x] = clamp01(get_coverage(m, mesh, triangle, b, c)) * 255;
+                uint8_t here = clamp01(get_coverage(m, mesh, triangle, b, c)) * 255;
+                of->of[y][x] = here;
+                if (here < of->least) of->least = here;
+                if (here > of->most) of->most = here;
             }
         }
         next_sheet++;
@@ -346,6 +352,7 @@ static Picture draw(Pool *pool, const Mesh *mesh, const Pose *pose, int head_onl
         .halo = picture.halo,
         .glow = picture.glow,
         .sent_on = NEW(pool, float, width *height * 3),
+        .reached = NEW_RAW(pool, Reached, width * height * pose->light_count),
     };
     for (int i = 0; i < pose->light_count; i++) {
         const Light *light = &pose->lights[i], *key = &pose->lights[scene.key_light];

@@ -95,20 +95,34 @@ static Box fit_icon(const float *crop, const float *usual, Rect now)
 static float *shrink_rows(Pool *pool, const float *in, int width, int height, int channels, float from, float length,
                           int new_width)
 {
-    float *out = NEW(pool, float, new_width *height *channels), step = length / new_width, weights[256];
+    enum { MOST = 256, ROWS = 32 };
+    float *out = NEW_RAW(pool, float, new_width *height *channels), step = length / new_width;
+    float *weights = NEW_RAW(pool, float, new_width *MOST);
+    int *starts = NEW_RAW(pool, int, new_width * 2);
     for (int x = 0; x < new_width; x++) {
         float start = from + x * step, end = start + step;
-        int first = (int)floorf(start), count = min_int(256, (int)ceilf(end) - first), skip = max_int(0, -first),
-            stop = min_int(count, width - first);
-        for (int i = 0; i < count; i++)
-            weights[i] = fmaxf(0, fminf(end, first + i + 1) - fmaxf(start, first + i)) / step;
-        for (int y = 0; y < height; y++) {
-            float sum[4] = {0};
-            for (int i = skip; i < stop; i++) {
-                const float *p = in + (y * width + first + i) * channels;
-                for (int k = 0; k < channels; k++) sum[k] += p[k] * weights[i];
+        int first = (int)floorf(start), count = min_int(MOST, (int)ceilf(end) - first), skip = max_int(0, -first);
+        for (int i = skip; i < count; i++)
+            weights[x * MOST + i - skip] = fmaxf(0, fminf(end, first + i + 1) - fmaxf(start, first + i)) / step;
+        starts[x * 2] = first + skip;
+        starts[x * 2 + 1] = min_int(count, width - first) - skip;
+    }
+    // a few rows at a time so what is read and written stays close by
+    for (int top = 0; top < height; top += ROWS) {
+        for (int x = 0; x < new_width; x++) {
+            const float *share = weights + x * MOST;
+            for (int y = top; y < min_int(height, top + ROWS); y++) {
+                const float *p = in + (y * width + starts[x * 2]) * channels;
+                float *to = out + (x * height + y) * channels, sum = 0;
+                if (channels == 4) {
+                    __m128 all = _mm_setzero_ps();
+                    for (int i = 0; i < starts[x * 2 + 1]; i++) all += _mm_loadu_ps(p + i * 4) * _mm_set1_ps(share[i]);
+                    _mm_storeu_ps(to, all);
+                    continue;
+                }
+                for (int i = 0; i < starts[x * 2 + 1]; i++) sum += p[i] * share[i];
+                *to = sum;
             }
-            for (int k = 0; k < channels; k++) out[(x * height + y) * channels + k] = sum[k];
         }
     }
     return out;
@@ -124,16 +138,20 @@ static float *resize(Pool *pool, const float *in, const Picture *picture, int ch
 
 static void blur(Pool *pool, float *pixels, int width, int height, float sigma)
 {
-    float weights[64], sum = 0, *row_sums = NEW(pool, float, width *height);
-    int radius = min_int(31, (int)ceilf(sigma * 2.7f));
+    enum { MOST = 31 };
+    float weights[64], sum = 0, *row_sums = NEW_RAW(pool, float, width *height);
+    float *row = NEW(pool, float, max_int(width, height) + 2 * MOST + 8);
+    int radius = min_int(MOST, (int)ceilf(sigma * 2.7f));
     for (int i = -radius; i <= radius; i++) sum += weights[i + radius] = expf(-i * i / (2 * sigma * sigma));
     for (int pass = 0; pass < 2; pass++) {
-        memset(row_sums, 0, sizeof(float) * width * height);
         for (int y = 0; y < height; y++) {
-            for (int i = -radius; i <= radius; i++) {
-                float weight = weights[i + radius] / sum;
-                for (int x = max_int(0, -i); x < min_int(width, width - i); x++)
-                    row_sums[y * width + x] += pixels[y * width + x + i] * weight;
+            memcpy(row + MOST, pixels + y * width, width * sizeof *row);
+            memset(row + MOST + width, 0, MOST * sizeof *row);
+            for (int x = 0; x < width; x += 8) {
+                float8 total = splat(0);
+                for (int i = -radius; i <= radius; i++)
+                    total += load8(row + MOST + x + i) * (weights[i + radius] / sum);
+                memcpy(row_sums + y * width + x, &total, min_int(8, width - x) * sizeof(float));
             }
         }
         for (int y = 0; y < height; y++) {
