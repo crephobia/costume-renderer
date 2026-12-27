@@ -165,6 +165,8 @@ static int run(int argc, char **argv)
             settings.size = HD;
         } else if (!strcmp(argv[i], "-tuned")) {
             settings.tuned = 1;
+        } else if (!strcmp(argv[i], "-csp")) {
+            settings.only_csp = 1;
         } else if (!strcmp(argv[i], "-norim")) {
             settings.rim_light = 0;
         } else if (argv[i][0] == '-') {
@@ -176,7 +178,7 @@ static int run(int argc, char **argv)
         }
     }
     if (!skin_count) {
-        puts("usage: render [-large | -hd] [-tuned] [-norim] [-o folder] [-f fighter] [-p poses] skin.pac ...");
+        puts("usage: render [-large | -hd] [-csp] [-tuned] [-norim] [-o folder] [-f fighter] [-p poses] skin.pac ...");
         puts("anything in settings.txt works too, like -shine 0.5");
         return 2;
     }

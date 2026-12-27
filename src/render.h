@@ -5,7 +5,7 @@ typedef enum { GAME_SIZE, LARGE, HD } PictureSize;
 // strengths are multiplied so 1 is how it normally looks
 typedef struct {
     PictureSize size;
-    int tuned;
+    int tuned, only_csp;
     float front_light, side_light, soft_light, rim_light, bounce_light;
     float shine, glow, shadows, folds;
     float brightness, contrast, colour, sharpness;
@@ -13,7 +13,7 @@ typedef struct {
     unsigned outline_colour;
 } Settings;
 
-// makes <out>_csp.png <out>_bp.png and <out>_stc.png and gives back what went wrong or null
+// makes <out>_csp.png and unless it is the only one <out>_bp.png and <out>_stc.png and gives back what went wrong or null
 typedef const char *RenderSkin(const char *skin, const char *poses, const char *fighter, const char *out,
                                const Settings *settings);
 

@@ -92,10 +92,11 @@ static const char *make_pictures(Pool *pool, Mesh *mesh, const Pose *pose, Rect 
     int room = (int)(stc.width * fmaxf(0, settings->outline - 1) / (34 - 2 * settings->outline));
     stc = (Box){stc.x - room, stc.y - room, stc.width + 2 * room, stc.height + 2 * room};
     // the two big pictures are cut from one drawing
+    if (settings->only_csp) bp = csp;
     Box both = {min_int(csp.x, bp.x), min_int(csp.y, bp.y)};
     both.width = max_int(csp.x + csp.width, bp.x + bp.width) - both.x;
     both.height = max_int(csp.y + csp.height, bp.y + bp.height) - both.y;
-    float zoom = size.detail * fminf(3, fmaxf(256 * 2.25f / csp.width, 192 * 2.25f * 0.82f / bp.width));
+    float zoom = size.detail * fminf(3, fmaxf(256 * 2.25f / csp.width, settings->only_csp ? 0 : 192 * 2.25f * 0.82f / bp.width));
     if (both.width <= 0 || both.height <= 0 || both.width * zoom >= MAX_SIDE || both.height * zoom >= MAX_SIDE)
         return "its size makes no sense";
 
@@ -104,6 +105,7 @@ static const char *make_pictures(Pool *pool, Mesh *mesh, const Pose *pose, Rect 
     Picture big = draw(pool, mesh, pose, 0, both, zoom, 450 * size.detail);
     int written =
         write_png(pool, out, "csp", adjust(cut_out(pool, &big, settings, csp, both, zoom, w, h), w * h, tuning), w, h);
+    if (settings->only_csp) return written ? 0 : "could not write the picture";
     w = size.bp_width, h = size.bp_height;
     written &=
         write_png(pool, out, "bp", adjust(cut_out(pool, &big, settings, bp, both, zoom, w, h), w * h, tuning), w, h);
