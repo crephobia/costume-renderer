@@ -9,6 +9,7 @@
 #define EDGE_SHINE_DARK 0.5f   // how much of that black surfaces keep
 #define EDGE_SHINE_LIGHTS 0.7f // how much of it comes from the lights
 #define CREASE_DEPTH 0.35f     // how much folds dim the lights in front
+#define SHALLOW_FOLD 0.2f      // bends flatter than this are only the triangles of a round surface
 #define RIM_BOOST 5.0f         // lifts weak light from behind at the outline
 #define RIM_LIMIT 0.5f         // and stops strong light there from turning white
 #define RIM_WIDTH 1.8f
@@ -50,6 +51,8 @@ typedef struct {
     float *out, *halo, *glow;
     Reached *reached; // kept from the first pass for the second
     float *sent_on;   // light that each pixel throws at the ones around it
+    float *normals;   // as seen by the camera
+    float *open_sky;  // how much sky each pixel sees and what light it gets instead
     int is_first_pass;
 } Scene;
 
@@ -163,7 +166,7 @@ static float8 get_open_sky(const Scene *scene, const Surface *s, float8 *bounced
                    length = sqrt8(rise * rise + run * run);
             mask8 blocks = found > splat(0) & rise <= splat(0.8f);
             float8 before = top;
-            top = select8(blocks, max8(top, rise / length), top);
+            top = select8(blocks, max8(top, rise / length - SHALLOW_FOLD), top);
             if (!lane_bits(top > before)) continue;
             float8 was_left = left;
             left = visible_sky(n.z, slope, top);
@@ -175,6 +178,51 @@ static float8 get_open_sky(const Scene *scene, const Surface *s, float8 *bounced
         seen += select8((top > start) & (full > splat(1e-4f)), clamp8(left / max8(full, splat(1e-4f))), splat(1));
     }
     return seen * 0.25f;
+}
+
+// the few directions each pixel looks in differ from its neighbours so nine of them together see all around
+static void measure_open_sky(const Scene *scene)
+{
+    const int width = scene->width, height = scene->height;
+    float *all = scene->open_sky, *rough = all + width * height * 4;
+    for (int at = 0, end = width * height; at < end;) {
+        Surface s = {0};
+        int from[8];
+        for (; at < end && s.count < 8; at++) {
+            const float *n = scene->normals + at * 3;
+            if (!n[0] && !n[1] && !n[2]) continue;
+            int k = s.count++;
+            from[k] = at;
+            s.x[k] = at % width, s.y[k] = at / width;
+            s.view_normal.x[k] = n[0], s.view_normal.y[k] = n[1], s.view_normal.z[k] = n[2];
+        }
+        for (int k = 0; k < 8; k++) s.inverse_depth[k] = k < s.count ? scene->depth[from[k]] : 1;
+        s.lanes = (1 << s.count) - 1;
+        float8 bounced[3], sky = get_open_sky(scene, &s, bounced);
+        for (int k = 0; k < s.count; k++) {
+            float *to = rough + from[k] * 4;
+            to[0] = sky[k], to[1] = bounced[0][k], to[2] = bounced[1][k], to[3] = bounced[2][k];
+        }
+    }
+    for (int y = 0; y < height; y++) {
+        for (int x = 0; x < width; x++) {
+            const int at = y * width + x;
+            const float *n = scene->normals + at * 3;
+            if (!n[0] && !n[1] && !n[2]) continue;
+            float sum[4] = {0}, whole = 0;
+            for (int j = y > 0 ? y - 1 : 0; j <= y + 1 && j < height; j++) {
+                for (int i = x > 0 ? x - 1 : 0; i <= x + 1 && i < width; i++) {
+                    const int near_by = j * width + i;
+                    const float *m = scene->normals + near_by * 3;
+                    if (fabsf(scene->depth[at] / fmaxf(scene->depth[near_by], 1e-6f) - 1) > 0.005f) continue;
+                    if (m[0] * n[0] + m[1] * n[1] + m[2] * n[2] < 0.5f) continue;
+                    for (int k = 0; k < 4; k++) sum[k] += rough[near_by * 4 + k];
+                    whole++;
+                }
+            }
+            for (int k = 0; k < 4; k++) all[at * 4 + k] = sum[k] / fmaxf(whole, 1);
+        }
+    }
 }
 
 // lit colour without reflections and the part that glows by itself
@@ -320,6 +368,7 @@ static void add_up_light(const Scene *scene, const Surface *s, const Light *ligh
     int undecided = 0;
     if (light->casts_shadow) undecided = lane_bits(most - least >= splat(0.01f)) & lanes;
 
+    const float rough4 = fminf(1, ROUGH4 * pose->settings.shine_size * pose->settings.shine_size);
     float8 diffuse = splat(0), shine = splat(0), unblocked = splat(0);
     for (int k = 0; k < area->count; k++) {
         const Vec3 to = area->to[k];
@@ -343,10 +392,10 @@ static void add_up_light(const Scene *scene, const Surface *s, const Light *ligh
         Vec3x8 half = {eye.x + to.x, eye.y + to.y, eye.z + to.z};
         float8 inverse = 1 / sqrt8(dot8(half, half) + 1e-12f), peak = (angle + seen_from) * inverse,
                tilt = max8(splat(0), dot8(eye, half) * inverse);
-        float8 spot = peak * peak * (ROUGH4 - 1) + 1,
-               hidden = angle * spread_out + flattened * sqrt8(angle * angle * (1 - ROUGH4) + ROUGH4);
+        float8 spot = peak * peak * (rough4 - 1) + 1,
+               hidden = angle * spread_out + flattened * sqrt8(angle * angle * (1 - rough4) + rough4);
         float8 away = min8(splat(0.75f), 1 - tilt), away2 = away * away, away5 = away2 * away2 * away;
-        shine += (ROUGH4 / PI * 0.5f) / (spot * spot * max8(hidden, splat(1e-4f))) *
+        shine += (rough4 / PI * 0.5f) / (spot * spot * max8(hidden, splat(1e-4f))) *
                  (base_shine * (1 - away5) + edge_shine * EDGE_SHINE_LIGHTS * away5) * part;
     }
     *diffuse_out = diffuse;
@@ -370,7 +419,7 @@ static Lighting light_surface(const Scene *scene, const Surface *s, const float8
 
     // a round surface turns side on at its outline so flat triangles are bent to do the same for light from behind
     float8 rim, thick = splat(1);
-    float rim_width = RIM_WIDTH * scene->focal / (pose->focal * pose->width);
+    float rim_width = RIM_WIDTH * pose->settings.rim_width * scene->focal / (pose->focal * pose->width);
     for (int k = 0; k < 8; k++) {
         rim[k] = expf(-scene->outline_distance[s->y[k] * scene->width + s->x[k]] / rim_width);
         if (rim[k] > 0.02f) thick[k] = get_thickness(scene, s, k, rim_width * 5);
@@ -381,15 +430,16 @@ static Lighting light_surface(const Scene *scene, const Surface *s, const float8
     Vec3x8 bent = {n.x * stretch + eye.x * along, n.y * stretch + eye.y * along, n.z * stretch + eye.z * along};
     float8 boost = (1 + RIM_BOOST * rim * thick * (1 - towards) * (1 - towards)) * (1 - rim * (1 - thick));
 
-    float8 crease = 1 - CREASE_DEPTH * (1 - sky), spread_out = sqrt8(flattened * flattened * (1 - ROUGH4) + ROUGH4);
+    const float rough4 = fminf(1, ROUGH4 * pose->settings.shine_size * pose->settings.shine_size);
+    float8 crease = 1 - CREASE_DEPTH * (1 - sky), spread_out = sqrt8(flattened * flattened * (1 - rough4) + rough4);
     Vec3x8 at = {s->shadow_point.x + n.x * SHADOW_LIFT, s->shadow_point.y + n.y * SHADOW_LIFT,
                  s->shadow_point.z + n.z * SHADOW_LIFT};
     Lighting result = {.front = splat(1)};
-    float8 tint[3];
+    float8 tint[3], above = 1 - pose->settings.underside * 0.5f * (1 - n.z);
     for (int j = 0; j < 3; j++) {
         tint[j] = 1 - SHINE_TINT + SHINE_TINT * colour[j] / (brightest + 0.002f);
-        result.diffuse[j] = pose->ambient * pose->tuning.ambient * sky;
-        result.shine[j] = result.diffuse[j] * sky_shine * tint[j] * pose->settings.shine;
+        result.diffuse[j] = pose->ambient * pose->tuning.ambient * pose->soft_colour[j] * sky * above;
+        result.shine[j] = result.diffuse[j] * sky_shine * tint[j] * pose->settings.shine * pose->sky_shine;
         result.diffuse[j] *= 1 + pose->tuning.fill * (min8(brightest, splat(1)) - 0.3f) * (1 - white);
     }
 
@@ -482,7 +532,7 @@ static void shade_like_game(const Scene *scene, const Material *m, const Surface
 }
 
 // linear light to the pictures final brightness
-static void tone_map(const Tuning *tuning, const float *surface, const float *shine, float *out)
+static void tone_map(const Tuning *tuning, float darken, const float *surface, const float *shine, float *out)
 {
     float in[3] = {surface[0] + shine[0], surface[1] + shine[1], surface[2] + shine[2]};
     float top = fmaxf(in[0], fmaxf(in[1], in[2])), gain = 0;
@@ -493,6 +543,8 @@ static void tone_map(const Tuning *tuning, const float *surface, const float *sh
     } else if (top > 0) {
         gain = 2 * powf(top, -0.1f);
     }
+    // dark colours come out too bright without it
+    if (darken > 0) gain *= top * (1 + darken) / (top + darken);
     // only the surface eases off so highlights stay as bright as they are
     float peak = fmaxf(surface[0], fmaxf(surface[1], surface[2])) * gain, room = 1 - tuning->ease_start, eased = 1;
     if (peak > tuning->ease_start)
@@ -517,7 +569,20 @@ static void shade(const Scene *scene, const Material *m, int count, const int *x
     gather(scene, m->simple ? 2 : UV_SLOTS, count, x, y, hits, &s);
     float8 colour[3], glow[3] = {splat(0), splat(0), splat(0)}, total[3], with[4], without[4];
     get_colour(m, &s, colour, glow);
-    float8 bounced[3] = {splat(0)}, sky = scene->is_first_pass ? splat(1) : get_open_sky(scene, &s, bounced);
+    float8 bounced[3] = {splat(0)}, sky = splat(1);
+    if (scene->veil_depth) sky = get_open_sky(scene, &s, bounced);
+    for (int k = 0; k < count && !scene->veil_depth; k++) {
+        const int at = y[k] * scene->width + x[k];
+        const float *from = scene->open_sky + at * 4;
+        if (scene->is_first_pass) {
+            scene->normals[at * 3] = s.view_normal.x[k];
+            scene->normals[at * 3 + 1] = s.view_normal.y[k];
+            scene->normals[at * 3 + 2] = s.view_normal.z[k];
+            continue;
+        }
+        sky[k] = from[0];
+        for (int j = 0; j < 3; j++) bounced[j][k] = from[1 + j];
+    }
     const Settings *settings = &scene->pose->settings;
     const Tuning *tuning = &scene->pose->tuning;
     sky = max8(splat(0), 1 - settings->folds * tuning->folds * (1 - sky));
@@ -541,7 +606,7 @@ static void shade(const Scene *scene, const Material *m, int count, const int *x
         int at = y[k] * scene->width + x[k];
         float *out = scene->out + at * 4, surface[3] = {total[0][k], total[1][k], total[2][k]};
         const float shine[3] = {light.shine[0][k], light.shine[1][k], light.shine[2][k]};
-        tone_map(tuning, surface, shine, out);
+        tone_map(tuning, scene->pose->darken, surface, shine, out);
         out[3] = 1;
         for (int j = 0; j < 3; j++) {
             if (m->shaded) {
@@ -567,6 +632,7 @@ static void shade(const Scene *scene, const Material *m, int count, const int *x
                         fmaxf(1e-4f, surface[0] + surface[1] + surface[2] + shine[0] + shine[1] + shine[2]);
             float room = 1 - (1 - m->mirror) * fminf(1, rim * 1.5f), added = 0, full = 0;
             float shown = m->halo ? 1 : FAINT_REFLECTION + (1 - FAINT_REFLECTION) * m->mirror;
+            shown *= settings->reflections;
             for (int j = 0; j < 3; j++) {
                 float extra = (with[j][k] - without[j][k]) * shown, v = out[j];
                 v += (without[j][k] - v) * GAME_SHADING * m->mirror;

@@ -1,7 +1,7 @@
 # normal, large or hd
 size = normal
 
-# on makes it look closer to the original Project+ icons
+# on makes it look closer to the original Project+ icons and CSProject renders
 tuned = off
 
 # lights
@@ -11,14 +11,34 @@ soft-light = 1
 rim-light = 1
 bounce-light = 1
 
-# highlights
+# where the front light is, in degrees
+front-turn = 0
+front-rise = 0
+
+# light colours, ffffff changes nothing
+front-colour = ffffff
+side-colour = ffffff
+soft-colour = ffffff
+rim-colour = ffffff
+
+rim-width = 1
+
+# darkens the soft light on parts that face down, 0 to 1
+underside = 0
+
+# highlights, smaller sizes look wetter
 shine = 1
+shine-size = 1
+
+# metal and glass
+reflections = 1
 
 # glowing parts, like pit's rings
 glow = 1
 
 # shadow strength
 shadows = 1
+shadow-softness = 1
 folds = 1
 
 # colours

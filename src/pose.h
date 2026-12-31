@@ -69,7 +69,12 @@ typedef struct {
     char prop[1024];
     Tuning tuning;
     float front_turn, front_rise; // in degrees
+    float soft_colour[3];
+    // more of that for poses that were matched closely
+    int has_mood;
+    float bounce, shadow_softness, underside, shine_size, tints[3][3], sky_shine, darken; // tints for front side soft
     int real_shape;               // light the actual shape instead of the softer one stored in the skin
+    int fully_tuned;              // has its own values for all of the tuning
     Light lights[MAX_LIGHTS];
     Actor actors[MAX_ACTORS];
     int other_count;
@@ -154,7 +159,7 @@ static int read_pose(const char *path, Pose *pose)
     while (fgets(line, sizeof line, file)) {
         int key_end = 0, name_end = 0;
         Name name;
-        float v[15] = {0};
+        float v[16] = {0};
         if (sscanf(line, "%31s%n", key, &key_end) != 1) continue;
         const char *values = line + key_end;
         if (sscanf(values, "%47s%n", name, &name_end) != 1) continue;
@@ -170,14 +175,21 @@ static int read_pose(const char *path, Pose *pose)
         } else if (!strcmp(key, "ambient")) {
             parse_floats(values, &pose->ambient, 1);
         } else if (!strcmp(key, "tune")) {
-            // the rest is for turning the light in front and comes with the real shape
-            int count = parse_floats(values, v, 15);
+            // the rest is for turning the light in front and comes with the real shape unless it ends with 0
+            int count = parse_floats(values, v, 16);
             if (count >= 7) memcpy(&pose->tuning, v, 7 * sizeof(float));
             if (count >= 14) {
-                pose->front_turn = v[7], pose->front_rise = v[8], pose->real_shape = 1;
+                pose->front_turn = v[7], pose->front_rise = v[8], pose->real_shape = count < 16 || v[15];
+                pose->fully_tuned = 1;
                 memcpy(&pose->tuning.fill, v + 9, 5 * sizeof(float));
-                pose->tuning.folds = count == 15 ? v[14] : 1;
+                pose->tuning.folds = count >= 15 ? v[14] : 1;
             }
+        } else if (!strcmp(key, "mood")) {
+            if (parse_floats(values, v, 15) != 15) continue;
+            pose->has_mood = 1;
+            pose->bounce = v[0], pose->shadow_softness = v[1], pose->underside = v[2], pose->shine_size = v[3];
+            memcpy(pose->tints, v + 4, sizeof pose->tints);
+            pose->sky_shine = v[13], pose->darken = v[14];
         } else if (!strcmp(key, "light") && pose->light_count < MAX_LIGHTS) {
             parse_floats(values, v, 9);
             pose->lights[pose->light_count++] = (Light){{v[0], v[1], v[2]}, {v[3], v[4], v[5]}, v[6], v[7], v[8] > 0};

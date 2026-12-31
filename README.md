@@ -21,7 +21,7 @@ For bigger renders, add:
 - `-large` for 256x320, 192x224 and 64x64
 - `-hd` for 512x640, 384x448 and 128x128, meant for HD texture packs
 
-`-tuned` adjusts the lighting and colours to look closer to the original Project+ icons.
+`-tuned` adjusts the lighting and colours of each fighter to look closer to the original Project+ icons, or to CSProject's renders where the pose is different.
 
 `-norim` turns off the light from behind.
 

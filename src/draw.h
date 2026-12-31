@@ -352,6 +352,8 @@ static Picture draw(Pool *pool, const Mesh *mesh, const Pose *pose, int head_onl
         .halo = picture.halo,
         .glow = picture.glow,
         .sent_on = NEW(pool, float, width *height * 3),
+        .normals = NEW(pool, float, width *height * 3),
+        .open_sky = NEW(pool, float, width *height * 8),
         .reached = NEW_RAW(pool, Reached, width * height * pose->light_count),
     };
     for (int i = 0; i < pose->light_count; i++) {
@@ -367,6 +369,7 @@ static Picture draw(Pool *pool, const Mesh *mesh, const Pose *pose, int head_onl
     scene.outline_distance = measure_outline_distance(pool, depth, width, height);
     for (int pass = 1; pass <= 2; pass++) {
         scene.is_first_pass = pass == 1;
+        if (pass == 2) measure_open_sky(&scene);
         for (int y = 0; y < height; y++) shade_row(&scene, materials, hits, depth, y);
     }
     if (veils) draw_veils(pool, &scene, materials, veils, hits);

@@ -192,8 +192,29 @@ static void choose_tuning(Pose *pose, int tuned)
                         none = {1, 1, 1, 1, 1, 1, 1, 1, 0, 0.3f, 0, 0.8f, 0.85f, 1};
     Tuning *tuning = &pose->tuning;
     if (!tuned || !tuning->contrast) *tuning = tuned ? usual : none;
-    if (!pose->real_shape) memcpy(&tuning->fill, tuned ? &usual.fill : &none.fill, 6 * sizeof(float));
+    if (!pose->fully_tuned) memcpy(&tuning->fill, tuned ? &usual.fill : &none.fill, 6 * sizeof(float));
     tuning->green = tuned ? PLUS_GREEN : 1;
+}
+
+static Vec3 tint(Vec3 light, unsigned colour)
+{
+    return vec3(light.x * linear[colour >> 16], light.y * linear[colour >> 8 & 255], light.z * linear[colour & 255]);
+}
+
+static void apply_mood(Pose *pose, const View *view)
+{
+    Settings *settings = &pose->settings;
+    settings->bounce_light *= pose->bounce;
+    settings->shadow_softness *= pose->shadow_softness;
+    settings->shine_size *= pose->shine_size;
+    settings->underside = 1 - (1 - settings->underside) * (1 - pose->underside);
+    for (int i = 0; i < pose->light_count; i++) {
+        Light *light = &pose->lights[i];
+        const float *tint = pose->tints[!light->casts_shadow];
+        if (dot(light->to, view->back) >= 0)
+            light->colour = vec3(light->colour.x * tint[0], light->colour.y * tint[1], light->colour.z * tint[2]);
+    }
+    for (int k = 0; k < 3; k++) pose->soft_colour[k] *= pose->tints[2][k];
 }
 
 static void apply_settings(Pose *pose, const Settings *settings, const View *view)
@@ -207,14 +228,25 @@ static void apply_settings(Pose *pose, const Settings *settings, const View *vie
     tuning->colour *= settings->colour;
     tuning->brightness *= settings->brightness;
     tuning->contrast *= settings->contrast;
+    Vec3 soft = tint(vec3(1, 1, 1), settings->soft_colour);
+    memcpy(pose->soft_colour, &soft, sizeof soft);
+    if (!pose->has_mood || !settings->tuned) pose->sky_shine = 1, pose->darken = 0;
+    if (pose->has_mood && settings->tuned) apply_mood(pose, view);
     int kept = 0;
     for (int i = 0; i < pose->light_count; i++) {
         Light light = pose->lights[i];
-        if (dot(light.to, view->back) < 0)
-            light.colour = scale(light.colour, settings->rim_light);
-        else if (light.casts_shadow && settings->tuned)
-            light.to = turn_light(light.to, pose->front_turn, pose->front_rise);
-        if (light.colour.x > 0) pose->lights[kept++] = light;
+        if (dot(light.to, view->back) < 0) {
+            light.colour = tint(scale(light.colour, settings->rim_light), settings->rim_colour);
+        } else if (light.casts_shadow) {
+            float turn = settings->front_turn, rise = settings->front_rise;
+            if (settings->tuned) turn += pose->front_turn, rise += pose->front_rise;
+            if (turn || rise) light.to = turn_light(light.to, turn, rise);
+            light.angle *= pose->settings.shadow_softness;
+            light.colour = tint(light.colour, settings->front_colour);
+        } else {
+            light.colour = tint(light.colour, settings->side_colour);
+        }
+        if (light.colour.x + light.colour.y + light.colour.z > 0) pose->lights[kept++] = light;
     }
     pose->light_count = kept;
 }
